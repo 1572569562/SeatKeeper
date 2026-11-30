@@ -43,6 +43,54 @@ curl http://localhost:8082/api/v1/gateway/ping
 :: {"service":"seatkeeper-gateway","status":"UP","port":8082,...}
 ```
 
+## W4：轮询与投递（已实现）
+
+网关每 2 秒按会话游标调用一次 service 的内部接口，把新通知投进各在线会话的收件箱；客户端用 `afterId`
+确认已收，网关只在客户端确认后才从收件箱移除（at-least-once，重复比丢好）。
+
+### 对外接口（端口 8082）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/gateway/sessions` | body `{"userId":10001,"clientId":"javafx-c1"}`；同 `clientId` 重连复用同一会话 |
+| GET | `/api/v1/gateway/notifications?sessionId=&afterId=&limit=` | `afterId` 必填（游标由客户端持有）；返回 `items/lastId/hasMore/overflow` |
+| GET | `/api/v1/gateway/sessions/{sessionId}` | 会话状态（`lastDeliveredId`、收件箱条数、是否 overflow） |
+| DELETE | `/api/v1/gateway/sessions/{sessionId}` | 关闭会话 |
+
+语义约定：
+
+- 同一用户第 5 个会话会把最久未活跃的踢掉，被踢会话后续请求返回 **410 `SESSION_EVICTED`**，客户端应重新建会话并从自己的 `afterId` 续拉。
+- `afterId` 大于网关已投递游标时记 `cursor_ahead` 告警但不阻断（客户端换机、重置演示数据后会出现）。
+- 收件箱容量 200；满后置 `overflow=true` 并暂停推进该会话游标，客户端按 `afterId` 拉走后自动恢复。
+- 上游失败返回 **502 `UPSTREAM_FORBIDDEN`**（令牌不一致）/ **503 `UPSTREAM_UNAVAILABLE`**，**不会**伪装成空列表。
+
+### 配置（环境变量可覆盖）
+
+| 配置 | 环境变量 | 默认 |
+|---|---|---|
+| `gateway.service.base-url` | `GATEWAY_SERVICE_BASE_URL` | `http://127.0.0.1:8080` |
+| `gateway.service.internal-token` | `INTERNAL_TOKEN` | `dev-internal-token-change-me` |
+| `gateway.poll.interval-ms` | `GATEWAY_POLL_INTERVAL_MS` | `2000` |
+| `gateway.session.ttl-seconds` | — | `300` |
+| `gateway.session.max-per-user` | — | `4` |
+| `gateway.session.inbox-capacity` | — | `200` |
+
+### 测试
+
+```cmd
+mvn -B -ntp -pl seatkeeper-gateway -am test
+:: Tests run: 18, Failures: 0, Errors: 0
+```
+
+端到端冒烟（需 MySQL/8080/8082 已起；`-CreateNotification` 会先插一条测试通知）：
+
+```powershell
+pwsh -File .\scripts\smoke-member6-w4.ps1 -CreateNotification
+:: W4 SMOKE PASS
+```
+
+验证记录：[docs/成员6验证记录.md](../docs/成员6验证记录.md)
+
 ## 约定
 
 | 项 | 值 |
@@ -60,7 +108,7 @@ curl http://localhost:8082/api/v1/gateway/ping
 | W1 | 模块骨架、独立进程、8082、健康检查 |
 | W2 | 会话结构 + lastId 游标设计（已完成，见上方设计说明） |
 | W3 | 部署到 D 机，C 机可访问 |
-| W4 | 2 秒轮询内部通知接口，投递给在线会话（A0） |
+| W4 | 2 秒轮询内部通知接口，投递给在线会话（A0）——已完成，见上节 |
 | W5 | afterId 补拉接口 |
 | W6 | WebSocket（A1） |
 | W7 | docker-compose / NSSM / CI |
