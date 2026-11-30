@@ -82,10 +82,11 @@ mvn -B -ntp -pl seatkeeper-gateway -am test
 :: Tests run: 18, Failures: 0, Errors: 0
 ```
 
-端到端冒烟（需 MySQL/8080/8082 已起；`-CreateNotification` 会先插一条测试通知）：
+端到端冒烟（需 MySQL/8080/8082 已起；默认会插入一条测试通知并用本次唯一的 `clientId` 建会话，
+可反复执行；加 `-SkipInsert` 只验证已有积压）：
 
 ```powershell
-pwsh -File .\scripts\smoke-member6-w4.ps1 -CreateNotification
+pwsh -File .\scripts\smoke-member6-w4.ps1
 :: W4 SMOKE PASS
 ```
 

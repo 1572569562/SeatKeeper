@@ -13,17 +13,17 @@
 .PARAMETER UserId
     演示数据里的用户 id（reset-demo 后是 10001）。
 
-.PARAMETER CreateNotification
-    指定后先用 SQL 插一条通知再验证，适合空库自测。
+.PARAMETER SkipInsert
+    跳过插入测试通知，只验证已有积压（默认会插一条）。
 
 .EXAMPLE
-    pwsh -File .\scripts\smoke-member6-w4.ps1 -CreateNotification
+    pwsh -File .\scripts\smoke-member6-w4.ps1
 #>
 [CmdletBinding()]
 param(
     [string]$GatewayBase = 'http://127.0.0.1:8082',
     [long]$UserId = 10001,
-    [switch]$CreateNotification,
+    [switch]$SkipInsert,
     [string]$MysqlBin = 'D:/mysql/bin'
 )
 
@@ -53,7 +53,7 @@ try {
 }
 
 # 1. 可选：插一条测试通知
-if ($CreateNotification) {
+if (-not $SkipInsert) {
     $mysql = Join-Path $MysqlBin 'mysql.exe'
     if (-not (Test-Path $mysql)) {
         Write-Host "  [FAIL] 找不到 mysql.exe：$mysql" -ForegroundColor Red
@@ -66,8 +66,9 @@ if ($CreateNotification) {
     Assert-True ($LASTEXITCODE -eq 0) "已插入测试通知：$content"
 }
 
-# 2. 建会话（同 clientId 会复用，保证脚本可重复跑）
-$sessionBody = @{ userId = $UserId; clientId = 'smoke-w4' } | ConvertTo-Json
+# 2. 建会话（每次用唯一 clientId，确保从 0 补拉，不受上一次运行影响）
+$runTag = Get-Date -Format 'HHmmss'
+$sessionBody = @{ userId = $UserId; clientId = "smoke-w4-$runTag" } | ConvertTo-Json
 $created = Invoke-RestMethod -Method Post -Uri "$GatewayBase/api/v1/gateway/sessions" `
     -ContentType 'application/json' -Body $sessionBody -TimeoutSec 5
 $sessionId = $created.data.sessionId
