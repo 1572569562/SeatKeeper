@@ -13,3 +13,21 @@ management:
   endpoint:
     health:
       show-details: always
+
+# W4：网关通过内部接口增量读取通知（不直连 MySQL），每 2 秒拉一次投递给在线会话。
+gateway:
+  service:
+    base-url: ${GATEWAY_SERVICE_BASE_URL:http://127.0.0.1:8080}
+    internal-token: ${INTERNAL_TOKEN:dev-internal-token-change-me}
+    connect-timeout-ms: 2000
+    read-timeout-ms: 3000
+  poll:
+    interval-ms: ${GATEWAY_POLL_INTERVAL_MS:2000}
+    initial-delay-ms: 1000
+    page-size: 50
+    max-rounds: 5
+  session:
+    ttl-seconds: 300
+    max-per-user: 4
+    inbox-capacity: 200
+    evicted-retention-seconds: 600
