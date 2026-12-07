@@ -109,6 +109,37 @@ public final class GatewaySession {
     }
 
     /**
+     * 把会话游标续到客户端承诺的断点（W5 的“重连不重放”）。
+     *
+     * <p>客户端在 {@code POST /sessions} 里带 {@code afterId}，含义是“这条及之前的我都处理过了”。
+     * 两条规则：
+     * <ul>
+     *   <li>**只增不减**：{@code afterId <= lastDeliveredId} 时忽略，只更新活跃时间——
+     *       客户端不能把网关已经投递过的游标往回拉；</li>
+     *   <li>续点之后，收件箱里 {@code id <= afterId} 的条目一并清掉（客户端已确认，留着只会重复）。</li>
+     * </ul>
+     *
+     * <p>语义风险：客户端若谎报一个超前游标，中间的通知不会再被拉取。这是客户端承诺，
+     * 网关只能记 {@code session_resumed_ahead} 日志提醒排查，见 {@link SessionStore#create}。
+     *
+     * @param afterId 客户端已确认的最大 id
+     * @param now 当前时刻
+     * @return 游标是否真的前进了
+     */
+    public synchronized boolean resumeFrom(long afterId, Instant now) {
+        boolean advanced = false;
+        if (afterId > lastDeliveredId) {
+            while (!inbox.isEmpty() && inbox.peekFirst().id() <= afterId) {
+                inbox.removeFirst();
+            }
+            lastDeliveredId = afterId;
+            advanced = true;
+        }
+        touch(now);
+        return advanced;
+    }
+
+    /**
      * @param id 游标
      * @return 收件箱里是否还有该 id 之后的通知（决定 {@code hasMore}）
      */

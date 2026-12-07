@@ -52,8 +52,9 @@ curl http://localhost:8082/api/v1/gateway/ping
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/v1/gateway/sessions` | body `{"userId":10001,"clientId":"javafx-c1"}`；同 `clientId` 重连复用同一会话 |
+| POST | `/api/v1/gateway/sessions` | body `{"userId":10001,"clientId":"javafx-c1","afterId":10008}`；同 `clientId` 重连复用同一会话；`afterId` 可选（W5 断点续拉） |
 | GET | `/api/v1/gateway/notifications?sessionId=&afterId=&limit=` | `afterId` 必填（游标由客户端持有）；返回 `items/lastId/hasMore/overflow` |
+| GET | `/api/v1/gateway/backlog?userId=&afterId=&limit=` | 无状态补拉：直接读 service，不建会话、不动游标（W5） |
 | GET | `/api/v1/gateway/sessions/{sessionId}` | 会话状态（`lastDeliveredId`、收件箱条数、是否 overflow） |
 | DELETE | `/api/v1/gateway/sessions/{sessionId}` | 关闭会话 |
 
@@ -79,7 +80,7 @@ curl http://localhost:8082/api/v1/gateway/ping
 
 ```cmd
 mvn -B -ntp -pl seatkeeper-gateway -am test
-:: Tests run: 18, Failures: 0, Errors: 0
+:: Tests run: 28, Failures: 0, Errors: 0
 ```
 
 端到端冒烟（需 MySQL/8080/8082 已起；默认会插入一条测试通知并用本次唯一的 `clientId` 建会话，
@@ -90,7 +91,34 @@ pwsh -File .\scripts\smoke-member6-w4.ps1
 :: W4 SMOKE PASS
 ```
 
+模拟客户端（W5，按真实调用顺序走"建会话→轮询→确认落盘→断线→重连"）：
+
+```powershell
+# 断线 5 秒且期间产生一条通知，重连后补上、不重复
+pwsh -File .\scripts\simulate-member2-client.ps1 -Reset -StopAfter 1 -InterruptSeconds 5 -InsertDuringInterrupt
+:: 本次收到 4 条，重复 0 条，重连 1 次，最终断点 10008
+```
+
 验证记录：[docs/成员6验证记录.md](../docs/成员6验证记录.md)
+
+## W5：断点续拉与断线重连（已实现）
+
+W4 只保证“在线时能收到”。W5 补的是“会话没了也能续上”：客户端只持久化一个 `lastConfirmedId`，
+三种断线都从该点恢复，已确认的不重复、未确认的不丢。
+
+| 断线原因 | W4 行为 | W5 行为 |
+|---|---|---|
+| 客户端关闭超过 5 分钟（TTL） | 404 `SESSION_NOT_FOUND` | 404 响应带 hint；客户端带 `afterId` 重建会话即续上 |
+| 网关进程重启（会话在内存） | 会话全丢 | 同上；通知在 MySQL 里，由 `afterId` 决定补到哪 |
+| 第 5 个会话挤掉旧会话 | 410 `SESSION_EVICTED` | 同上 |
+
+设计要点：
+
+- **续点由客户端自报**：`POST /sessions` 的 `afterId` **只增不减**（小于当前游标时仅刷新 `lastActiveAt`），
+  所以客户端谎报或重放都不会让游标倒退；前进时记 `session_resumed`，新建带续点记 `session_created_resumed`。
+- **无状态补拉** `GET /api/v1/gateway/backlog`：不建会话、不动游标，给“刚启动先看一眼”的场景用。
+- **404/410 不是致命错误**：两者响应体都提示“请带本地 afterId 重新 POST /sessions 续上”。
+- 客户端接入细节（伪代码、Java 片段、错误码处理）：[docs/网关客户端接入.md](../docs/网关客户端接入.md)。
 
 ## 约定
 
@@ -110,7 +138,7 @@ pwsh -File .\scripts\smoke-member6-w4.ps1
 | W2 | 会话结构 + lastId 游标设计（已完成，见上方设计说明） |
 | W3 | 部署到 D 机，C 机可访问 |
 | W4 | 2 秒轮询内部通知接口，投递给在线会话（A0）——已完成，见上节 |
-| W5 | afterId 补拉接口 |
+| W5 | afterId 补拉 + 断线重连联调——已完成，见上节 |
 | W6 | WebSocket（A1） |
 | W7 | docker-compose / NSSM / CI |
 | W8 | 停网关演练 + 部署手册 |

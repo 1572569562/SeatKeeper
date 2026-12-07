@@ -16,6 +16,8 @@ servers:
     description: 本机开发
   - url: http://机器A内网地址:8080
     description: 四机部署（机器 A）
+  - url: http://127.0.0.1:8082
+    description: 通知网关（本机；仅 /api/v1/gateway/*）
 
 tags:
   - name: auth
@@ -30,6 +32,8 @@ tags:
     description: 管理端（需 ADMIN 角色）
   - name: internal
     description: 内部接口（守护节点 / 通知网关）
+  - name: gateway
+    description: 通知网关（机器 D，端口 8082；只有 /api/v1/gateway/* 走这个进程）
 
 security:
   - bearerAuth: []
@@ -589,6 +593,145 @@ paths:
               schema:
                 $ref: '#/components/schemas/NotificationPageResponse'
 
+  /api/v1/gateway/sessions:
+    post:
+      tags: [gateway]
+      summary: 建会话（可带断点续传）
+      description: |
+        通知网关（机器 D，端口 8082）的会话入口。同一 clientId 重复调用复用旧会话；
+        带 afterId 时从客户端断点续拉，不再从 0 重放历史（W5 断线重连）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GatewaySessionRequest'}
+      responses:
+        '200':
+          description: 会话
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: {$ref: '#/components/schemas/GatewaySessionView'}
+        '400':
+          description: userId/clientId/afterId 非法
+
+  /api/v1/gateway/sessions/{sessionId}:
+    get:
+      tags: [gateway]
+      summary: 查会话状态
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 会话
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: {$ref: '#/components/schemas/GatewaySessionView'}
+        '404':
+          description: 会话不存在或已过期，客户端应带 afterId 重新建会话
+        '410':
+          description: 会话被同用户的新会话挤掉，处理方式同上
+    delete:
+      tags: [gateway]
+      summary: 主动关闭会话
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 关闭结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: {$ref: '#/components/schemas/GatewayClosed'}
+
+  /api/v1/gateway/notifications:
+    get:
+      tags: [gateway]
+      summary: 拉取会话收件箱
+      description: afterId 必填；语义 at-least-once，客户端展示成功后再推进自己的 afterId。
+      parameters:
+        - name: sessionId
+          in: query
+          required: true
+          schema: {type: string}
+        - name: afterId
+          in: query
+          required: true
+          schema: {type: integer, format: int64, minimum: 0}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: 一页通知
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: {$ref: '#/components/schemas/GatewayNotificationPage'}
+        '404':
+          description: 会话不存在或已过期
+        '410':
+          description: 会话被挤掉
+        '502':
+          description: 上游令牌被拒
+        '503':
+          description: 上游不可用
+
+  /api/v1/gateway/backlog:
+    get:
+      tags: [gateway]
+      summary: 无状态补拉（不建会话、不动游标）
+      description: 直接读预约服务内部接口，适合客户端刚启动或只想知道断线期间有没有新消息。
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+        - name: afterId
+          in: query
+          required: true
+          schema: {type: integer, format: int64, minimum: 0}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: 一页通知
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data: {$ref: '#/components/schemas/GatewayNotificationPage'}
+        '502':
+          description: 上游令牌被拒
+        '503':
+          description: 上游不可用
 components:
   securitySchemes:
     bearerAuth:
@@ -957,3 +1100,45 @@ components:
         - type: object
           properties:
             data: {$ref: '#/components/schemas/BatchResult'}
+
+    GatewaySessionRequest:
+      type: object
+      required: [userId, clientId]
+      properties:
+        userId: {type: integer, format: int64, minimum: 1}
+        clientId: {type: string, minLength: 1, maxLength: 64}
+        afterId:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+          description: 客户端本地持久化的“最后确认 id”；只增不减，缺省等价于 0
+
+    GatewaySessionView:
+      type: object
+      properties:
+        sessionId: {type: string}
+        userId: {type: integer, format: int64}
+        clientId: {type: string}
+        transport: {type: string, enum: [POLL, WS]}
+        lastDeliveredId: {type: integer, format: int64}
+        inboxSize: {type: integer}
+        overflow: {type: boolean}
+        state: {type: string, enum: [NEW, ACTIVE, CLOSED]}
+        expiresAt: {type: string, format: date-time}
+
+    GatewayNotificationPage:
+      type: object
+      required: [items, lastId, hasMore, overflow]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/NotificationVO'}
+        lastId: {type: integer, format: int64}
+        hasMore: {type: boolean}
+        overflow: {type: boolean}
+
+    GatewayClosed:
+      type: object
+      properties:
+        closed: {type: boolean}

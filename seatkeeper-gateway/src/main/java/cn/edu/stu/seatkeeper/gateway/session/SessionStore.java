@@ -51,20 +51,48 @@ public class SessionStore {
     }
 
     /**
-     * 创建或复用会话。
+     * 创建或复用会话（从 0 开始拉取）。
      *
      * @param userId 用户标识
      * @param clientId 客户端设备标识
      * @return 新会话与被踢掉的旧会话（没有则为 {@code null}）
      */
     public Created create(long userId, String clientId) {
+        return create(userId, clientId, null);
+    }
+
+    /**
+     * 创建或复用会话，并接受客户端自报的续点。
+     *
+     * <p>续点规则见 {@link GatewaySession#resumeFrom}：只增不减。复用同一 {@code clientId} 的会话时
+     * 取两者较大值；新建会话时直接以 {@code afterId} 为起点。这样网关重启、会话过期、
+     * 被第 4 个会话挤掉之后，客户端只要带上本地游标就能续上，不会从 0 重放历史。
+     *
+     * @param userId 用户标识
+     * @param clientId 客户端设备标识
+     * @param afterId 客户端已确认的最大通知 id，{@code null} 表示从头拉
+     * @return 新会话与被踢掉的旧会话（没有则为 {@code null}）
+     */
+    public Created create(long userId, String clientId, Long afterId) {
+        long resume = afterId == null ? 0L : Math.max(0L, afterId);
         Instant now = Instant.now(clock);
         ConcurrentHashMap<String, GatewaySession> sessions =
             byUser.computeIfAbsent(userId, key -> new ConcurrentHashMap<>());
         synchronized (sessions) {
             for (GatewaySession existing : sessions.values()) {
                 if (existing.getState() != SessionState.CLOSED && existing.getClientId().equals(clientId)) {
-                    existing.touch(now);
+                    long previous = existing.getLastDeliveredId();
+                    boolean advanced = existing.resumeFrom(resume, now);
+                    if (advanced) {
+                        if (resume > previous) {
+                            // 客户端声称的断点超过网关已投递位置：可能换过会话/走过补拉接口，告警便于排查。
+                            log.warn("session_resumed_ahead sessionId={} userId={} clientId={} previous={} afterId={}",
+                                existing.getSessionId(), userId, clientId, previous, resume);
+                        } else {
+                            log.info("session_resumed sessionId={} userId={} clientId={} afterId={}",
+                                existing.getSessionId(), userId, clientId, resume);
+                        }
+                    }
                     return new Created(existing, null);
                 }
             }
@@ -82,9 +110,16 @@ public class SessionStore {
             }
             GatewaySession session = new GatewaySession(UUID.randomUUID().toString(), userId, clientId,
                 Transport.POLL, properties.getSession().getInboxCapacity(), now);
+            if (resume > 0) {
+                session.resumeFrom(resume, now);
+                log.info("session_created_resumed sessionId={} userId={} clientId={} afterId={}",
+                    session.getSessionId(), userId, clientId, resume);
+            } else {
+                log.info("session_created sessionId={} userId={} clientId={}",
+                    session.getSessionId(), userId, clientId);
+            }
             sessions.put(session.getSessionId(), session);
             byId.put(session.getSessionId(), session);
-            log.info("session_created sessionId={} userId={} clientId={}", session.getSessionId(), userId, clientId);
             return new Created(session, evictedSession);
         }
     }

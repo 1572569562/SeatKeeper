@@ -5,6 +5,8 @@ import cn.edu.stu.seatkeeper.gateway.session.GatewaySession;
 import cn.edu.stu.seatkeeper.gateway.session.SessionState;
 import cn.edu.stu.seatkeeper.gateway.session.SessionStore;
 import cn.edu.stu.seatkeeper.gateway.upstream.NotificationItem;
+import cn.edu.stu.seatkeeper.gateway.upstream.NotificationPage;
+import cn.edu.stu.seatkeeper.gateway.upstream.NotificationSource;
 import cn.edu.stu.seatkeeper.model.result.Result;
 import cn.edu.stu.seatkeeper.model.result.ResultUtil;
 import java.time.Clock;
@@ -25,10 +27,11 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 客户端接入网关的接口（W4 的“投递给在线会话”由后台轮询完成，这里只负责收发）。
  *
- * <p>四个端点：
+ * <p>五个端点：
  * <ul>
- *   <li>{@code POST /sessions} 建会话（同 clientId 复用）；</li>
+ *   <li>{@code POST /sessions} 建会话（同 clientId 复用，可带 {@code afterId} 续点）；</li>
  *   <li>{@code GET /notifications?sessionId&afterId&limit} 取收件箱；</li>
+ *   <li>{@code GET /backlog?userId&afterId&limit} 无状态补拉（W5）；</li>
  *   <li>{@code GET /sessions/{id}} 查游标与积压状态；</li>
  *   <li>{@code DELETE /sessions/{id}} 主动关闭。</li>
  * </ul>
@@ -45,22 +48,28 @@ public class GatewaySessionController {
     private final SessionStore store;
     private final GatewayProperties properties;
     private final Clock clock;
+    private final NotificationSource source;
 
     /**
      * @param store 会话存储
      * @param properties 网关配置
      * @param clock 时钟
+     * @param source 通知数据源（补拉接口直接用，不经过会话）
      */
-    public GatewaySessionController(SessionStore store, GatewayProperties properties, Clock clock) {
+    public GatewaySessionController(SessionStore store, GatewayProperties properties, Clock clock,
+                                    NotificationSource source) {
         this.store = store;
         this.properties = properties;
         this.clock = clock;
+        this.source = source;
     }
 
     /**
      * 创建或复用会话。
      *
-     * @param request 用户标识与设备标识
+     * <p>{@code afterId} 是客户端的续点（W5）：带上它，网关从断点续拉；不带则从 0 开始。
+     *
+     * @param request 用户标识、设备标识与可选续点
      * @return 会话视图
      */
     @PostMapping("/sessions")
@@ -76,8 +85,38 @@ public class GatewaySessionController {
             throw new GatewayException("BAD_REQUEST", "clientId 最长 " + MAX_CLIENT_ID_LENGTH + " 个字符",
                 HttpStatus.BAD_REQUEST);
         }
-        SessionStore.Created created = store.create(request.userId(), clientId);
+        if (request.afterId() != null && request.afterId() < 0) {
+            throw new GatewayException("BAD_REQUEST", "afterId 不能为负", HttpStatus.BAD_REQUEST);
+        }
+        SessionStore.Created created = store.create(request.userId(), clientId, request.afterId());
         return ResultUtil.success(SessionView.of(created.session(), properties));
+    }
+
+    /**
+     * 无状态补拉：不建会话、不推进任何游标，直接问上游“这个用户 afterId 之后有什么”。
+     *
+     * <p>用在客户端刚启动还没建会话、或只想确认“断线期间有没有新消息”的场景。
+     * 与 {@code GET /notifications} 的区别：那个读会话收件箱（可能滞后一个轮询周期），这个实时读库。
+     *
+     * @param userId 用户标识
+     * @param afterId 客户端已确认的最大 id，必填
+     * @param limit 本次最多返回条数，默认 50、上限 100
+     * @return 一页通知
+     */
+    @GetMapping("/backlog")
+    public Result<NotificationPageView> backlog(@RequestParam long userId,
+                                                @RequestParam long afterId,
+                                                @RequestParam(defaultValue = "50") int limit) {
+        if (userId <= 0) {
+            throw new GatewayException("BAD_REQUEST", "userId 必须为正整数", HttpStatus.BAD_REQUEST);
+        }
+        if (afterId < 0) {
+            throw new GatewayException("BAD_REQUEST", "afterId 不能为负", HttpStatus.BAD_REQUEST);
+        }
+        int size = Math.min(Math.max(limit, 1), MAX_PAGE_LIMIT);
+        log.info("backlog_pull userId={} afterId={} limit={}", userId, afterId, size);
+        NotificationPage page = source.fetch(userId, afterId, size);
+        return ResultUtil.success(new NotificationPageView(page.items(), page.lastId(), page.hasMore(), false));
     }
 
     /**
@@ -132,7 +171,7 @@ public class GatewaySessionController {
         boolean closed = store.close(sessionId);
         if (!closed && store.isEvicted(sessionId)) {
             throw new GatewayException("SESSION_EVICTED",
-                "会话已被同用户的新会话挤掉，请重新建会话", HttpStatus.GONE);
+                "会话已被同用户的新会话挤掉：请带本地 afterId 重新 POST /sessions 续上", HttpStatus.GONE);
         }
         return ResultUtil.success(new ClosedView(closed));
     }
@@ -147,11 +186,11 @@ public class GatewaySessionController {
         GatewaySession session = store.find(sessionId);
         if (session == null && store.isEvicted(sessionId)) {
             throw new GatewayException("SESSION_EVICTED",
-                "会话已被同用户的新会话挤掉，请重新建会话", HttpStatus.GONE);
+                "会话已被同用户的新会话挤掉：请带本地 afterId 重新 POST /sessions 续上", HttpStatus.GONE);
         }
         if (session == null || session.getState() == SessionState.CLOSED) {
             throw new GatewayException("SESSION_NOT_FOUND",
-                "会话不存在或已过期，请重新建会话", HttpStatus.NOT_FOUND);
+                "会话不存在或已过期：请带本地 afterId 重新 POST /sessions 续上", HttpStatus.NOT_FOUND);
         }
         return session;
     }
