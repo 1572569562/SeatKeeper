@@ -82,4 +82,40 @@ class GatewaySessionTest {
         assertThat(session.getState()).isEqualTo(SessionState.ACTIVE);
         assertThat(session.getLastActiveAt()).isEqualTo(NOW.plus(Duration.ofSeconds(3)));
     }
+
+    @Test
+    @DisplayName("续点只增不减：小于当前游标的 afterId 被忽略")
+    void resumeFromNeverMovesBackwards() {
+        GatewaySession session = newSession(10);
+        session.offer(List.of(item(1), item(2), item(3)), NOW);
+
+        assertThat(session.resumeFrom(2, NOW)).isFalse();
+        assertThat(session.getLastDeliveredId()).isEqualTo(3);
+        assertThat(session.getInboxSize()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("续点前进时清掉已确认条目，避免重连后重复投递")
+    void resumeFromPrunesAcknowledgedItems() {
+        GatewaySession session = newSession(10);
+        session.offer(List.of(item(1), item(2), item(3), item(4)), NOW);
+
+        assertThat(session.resumeFrom(6, NOW)).isTrue();
+
+        assertThat(session.getLastDeliveredId()).isEqualTo(6);
+        assertThat(session.getInboxSize()).isZero();
+        assertThat(session.drainAfter(6, 10, NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("续到空箱之外也允许（网关重启后客户端游标可能超前）")
+    void resumeFromCanJumpAheadOfInbox() {
+        GatewaySession session = newSession(10);
+
+        assertThat(session.resumeFrom(120, NOW)).isTrue();
+
+        assertThat(session.getLastDeliveredId()).isEqualTo(120);
+        assertThat(session.getInboxSize()).isZero();
+        assertThat(session.drainAfter(120, 10, NOW)).isEmpty();
+    }
 }
