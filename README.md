@@ -64,6 +64,9 @@ seatkeeper/
 │  ├─ src/main/java/cn/edu/stu/seatkeeper/gateway/  GatewayApplication、GatewayController
 │  ├─ src/main/resources/application.yml  端口8082，Actuator health/info
 │  └─ start-gateway.bat           构建并启动，Windows下双击可用
+├─ seatkeeper-client/             成员1：学生端 JavaFX（Mock/REST 可切换）
+│  ├─ src/main/java/com/seatkeeper/client/  App、service、ui
+│  └─ src/main/resources/          client.properties、app.css
 ├─ deploy/compose.mysql.yml        MySQL8.0，仅绑定本机
 ├─ scripts/                       启动、备份、恢复、重置及EXPLAIN
 ├─ docs/                          数据字典、DDL、交接与验证记录
