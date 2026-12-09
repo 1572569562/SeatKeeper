@@ -1,0 +1,501 @@
+/* ==========================================================================
+   SeatKeeper 学生端统一视觉规范（W8）
+   字体：中文优先微软雅黑 / 苹方 / Noto
+   主色 #2563eb，成功 #16a34a，警告 #d97706，危险 #dc2626，正文 #1f2937，次要 #64748b
+   间距：4 的倍数；圆角：控件 8，卡片 12，弹窗 16
+   ========================================================================== */
+
+.root {
+    -fx-font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+    -fx-font-size: 13px;
+    -fx-text-fill: #1f2937;
+}
+
+/* ---------- 登录 ---------- */
+.login-root {
+    -fx-background-color: linear-gradient(to bottom right, #eef4ff, #f8fafc 55%, #eef7f3);
+}
+
+.login-card {
+    -fx-background-color: #ffffff;
+    -fx-background-radius: 16;
+    -fx-padding: 34;
+    -fx-effect: dropshadow(gaussian, rgba(15, 23, 42, 0.12), 24, 0.1, 0, 8);
+}
+
+.brand {
+    -fx-font-size: 30px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #1d4ed8;
+}
+
+.brand-sub {
+    -fx-font-size: 13px;
+    -fx-text-fill: #64748b;
+}
+
+.brand-small {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #ffffff;
+}
+
+.chip {
+    -fx-background-color: rgba(255, 255, 255, 0.16);
+    -fx-text-fill: #e2e8f0;
+    -fx-padding: 2 8 2 8;
+    -fx-background-radius: 10;
+    -fx-font-size: 11px;
+}
+
+.chip-muted {
+    -fx-background-color: #e2e8f0;
+    -fx-text-fill: #475569;
+    -fx-padding: 2 8 2 8;
+    -fx-background-radius: 10;
+    -fx-font-size: 11px;
+}
+
+/* ---------- 输入 ---------- */
+.input {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: #e2e8f0;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 9 12 9 12;
+}
+
+.input:focused {
+    -fx-border-color: #2563eb;
+    -fx-background-color: #ffffff;
+}
+
+/* ---------- 按钮 ---------- */
+.primary-btn {
+    -fx-background-color: #2563eb;
+    -fx-text-fill: #ffffff;
+    -fx-background-radius: 8;
+    -fx-padding: 9 18 9 18;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+
+.primary-btn:hover {
+    -fx-background-color: #1d4ed8;
+}
+
+.primary-btn:disabled {
+    -fx-opacity: 0.6;
+}
+
+.ghost-btn {
+    -fx-background-color: transparent;
+    -fx-border-color: #cbd5e1;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-text-fill: #334155;
+    -fx-padding: 6 14 6 14;
+    -fx-cursor: hand;
+}
+
+.ghost-btn:hover {
+    -fx-background-color: #f1f5f9;
+}
+
+.notify-active {
+    -fx-border-color: #f59e0b;
+    -fx-text-fill: #fbbf24;
+}
+
+/* 深色顶栏上的描边按钮，保证对比度 */
+.header .ghost-btn {
+    -fx-text-fill: #e2e8f0;
+    -fx-border-color: #475569;
+}
+
+.header .ghost-btn:hover {
+    -fx-background-color: rgba(255, 255, 255, 0.12);
+}
+
+.primary-small {
+    -fx-background-color: #2563eb;
+    -fx-text-fill: #ffffff;
+    -fx-background-radius: 6;
+    -fx-padding: 4 12 4 12;
+    -fx-font-size: 12px;
+    -fx-cursor: hand;
+}
+
+.primary-small:hover {
+    -fx-background-color: #1d4ed8;
+}
+
+.ghost-small {
+    -fx-background-color: transparent;
+    -fx-border-color: #cbd5e1;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-text-fill: #475569;
+    -fx-padding: 4 12 4 12;
+    -fx-font-size: 12px;
+    -fx-cursor: hand;
+}
+
+.ghost-small:hover {
+    -fx-background-color: #f1f5f9;
+}
+
+/* ---------- 主框架 ---------- */
+.main-root {
+    -fx-background-color: #f1f5f9;
+}
+
+.header {
+    -fx-background-color: #1e293b;
+    -fx-padding: 12 20 12 20;
+    -fx-min-height: 58;
+}
+
+.user-label {
+    -fx-text-fill: #e2e8f0;
+}
+
+.credit-badge {
+    -fx-padding: 3 10 3 10;
+    -fx-background-radius: 10;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.credit-good {
+    -fx-background-color: rgba(34, 197, 94, 0.18);
+    -fx-text-fill: #4ade80;
+}
+
+.credit-warn {
+    -fx-background-color: rgba(245, 158, 11, 0.18);
+    -fx-text-fill: #fbbf24;
+}
+
+.credit-bad {
+    -fx-background-color: rgba(239, 68, 68, 0.18);
+    -fx-text-fill: #f87171;
+}
+
+.sidebar {
+    -fx-background-color: #ffffff;
+    -fx-border-color: transparent #e2e8f0 transparent transparent;
+}
+
+.section-title {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #475569;
+}
+
+.floor-btn {
+    -fx-background-color: #f1f5f9;
+    -fx-text-fill: #475569;
+    -fx-background-radius: 8;
+    -fx-padding: 5 14 5 14;
+    -fx-cursor: hand;
+}
+
+.floor-btn:selected {
+    -fx-background-color: #2563eb;
+    -fx-text-fill: #ffffff;
+    -fx-font-weight: bold;
+}
+
+.room-btn {
+    -fx-background-color: transparent;
+    -fx-text-fill: #334155;
+    -fx-padding: 9 12 9 12;
+    -fx-background-radius: 8;
+    -fx-cursor: hand;
+}
+
+.room-btn:hover {
+    -fx-background-color: #f1f5f9;
+}
+
+.room-btn-active {
+    -fx-background-color: #e0ecff;
+    -fx-text-fill: #1d4ed8;
+    -fx-font-weight: bold;
+}
+
+.toolbar {
+    -fx-background-color: #ffffff;
+    -fx-padding: 12 18 12 18;
+    -fx-border-color: transparent transparent #e2e8f0 transparent;
+}
+
+.room-title {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f172a;
+}
+
+.field-label {
+    -fx-text-fill: #64748b;
+}
+
+.field-value {
+    -fx-text-fill: #1f2937;
+    -fx-font-size: 13px;
+}
+
+.slot-box {
+    -fx-background-radius: 8;
+}
+
+.center-pane {
+    -fx-background-color: #f8fafc;
+}
+
+.seat-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+
+.seat-scroll .viewport {
+    -fx-background-color: transparent;
+}
+
+/* ---------- 座位 ---------- */
+.seat-btn {
+    -fx-min-width: 66;
+    -fx-min-height: 46;
+    -fx-pref-width: 66;
+    -fx-pref-height: 46;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-border-width: 1;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+
+.seat-available {
+    -fx-background-color: #dbeafe;
+    -fx-border-color: #93c5fd;
+    -fx-text-fill: #1d4ed8;
+}
+
+.seat-available:hover {
+    -fx-background-color: #bfdbfe;
+    -fx-border-color: #3b82f6;
+}
+
+.seat-reserved {
+    -fx-background-color: #fee2e2;
+    -fx-border-color: #fca5a5;
+    -fx-text-fill: #b91c1c;
+}
+
+.seat-in-use {
+    -fx-background-color: #dcfce7;
+    -fx-border-color: #86efac;
+    -fx-text-fill: #15803d;
+}
+
+.seat-disabled {
+    -fx-background-color: #e2e8f0;
+    -fx-border-color: #cbd5e1;
+    -fx-text-fill: #94a3b8;
+    -fx-opacity: 0.75;
+}
+
+.legend {
+    -fx-background-color: #ffffff;
+    -fx-padding: 10 18 10 18;
+    -fx-border-color: #e2e8f0 transparent transparent transparent;
+}
+
+.legend-dot {
+    -fx-min-width: 12;
+    -fx-min-height: 12;
+    -fx-pref-width: 12;
+    -fx-pref-height: 12;
+    -fx-background-radius: 3;
+}
+
+.legend-dot.seat-available {
+    -fx-background-color: #93c5fd;
+}
+
+.legend-dot.seat-reserved {
+    -fx-background-color: #fca5a5;
+}
+
+.legend-dot.seat-in-use {
+    -fx-background-color: #86efac;
+}
+
+.legend-dot.seat-disabled {
+    -fx-background-color: #cbd5e1;
+}
+
+.legend-text {
+    -fx-text-fill: #64748b;
+    -fx-font-size: 12px;
+}
+
+/* ---------- 我的预约 ---------- */
+.reservations-pane {
+    -fx-background-color: #ffffff;
+    -fx-border-color: transparent transparent transparent #e2e8f0;
+}
+
+.reservation-card {
+    -fx-background-color: #f8fafc;
+    -fx-border-color: #e2e8f0;
+    -fx-border-radius: 12;
+    -fx-background-radius: 12;
+    -fx-padding: 12;
+}
+
+.seat-no {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f172a;
+}
+
+.room-name {
+    -fx-text-fill: #64748b;
+    -fx-font-size: 12px;
+}
+
+.res-time {
+    -fx-text-fill: #475569;
+    -fx-font-size: 12px;
+}
+
+.status-badge {
+    -fx-padding: 2 8 2 8;
+    -fx-background-radius: 10;
+    -fx-font-size: 11px;
+}
+
+.badge-warn {
+    -fx-background-color: #fef3c7;
+    -fx-text-fill: #b45309;
+}
+
+.badge-ok {
+    -fx-background-color: #dcfce7;
+    -fx-text-fill: #15803d;
+}
+
+.countdown {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+}
+
+.countdown-ok {
+    -fx-text-fill: #2563eb;
+}
+
+.countdown-danger {
+    -fx-text-fill: #dc2626;
+}
+
+.empty-text {
+    -fx-text-fill: #94a3b8;
+    -fx-font-size: 12px;
+}
+
+/* ---------- 状态栏 ---------- */
+.status-bar {
+    -fx-background-color: #ffffff;
+    -fx-padding: 7 18 7 18;
+    -fx-border-color: #e2e8f0 transparent transparent transparent;
+}
+
+.conn-label {
+    -fx-font-size: 12px;
+}
+
+.conn-ok {
+    -fx-text-fill: #16a34a;
+}
+
+.conn-error {
+    -fx-text-fill: #dc2626;
+}
+
+.status-text {
+    -fx-text-fill: #94a3b8;
+    -fx-font-size: 12px;
+}
+
+/* ---------- 弹窗 / 通知 ---------- */
+.dialog-root {
+    -fx-background-color: #ffffff;
+}
+
+.dialog-title {
+    -fx-font-size: 18px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f172a;
+}
+
+.drawer {
+    -fx-background-color: #ffffff;
+}
+
+.notif-list {
+    -fx-background-color: transparent;
+    -fx-border-color: #e2e8f0;
+    -fx-border-radius: 8;
+}
+
+.notif-text {
+    -fx-text-fill: #334155;
+}
+
+.notif-unread {
+    -fx-font-weight: bold;
+    -fx-text-fill: #0f172a;
+}
+
+.notif-time {
+    -fx-text-fill: #94a3b8;
+    -fx-font-size: 11px;
+}
+
+.plain-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+
+.plain-scroll .viewport {
+    -fx-background-color: transparent;
+}
+
+/* ---------- 通用 ---------- */
+.error-text {
+    -fx-text-fill: #dc2626;
+    -fx-font-size: 12px;
+}
+
+.hint-text {
+    -fx-text-fill: #94a3b8;
+    -fx-font-size: 11px;
+}
+
+.toast {
+    -fx-padding: 10 18 10 18;
+    -fx-background-radius: 10;
+    -fx-text-fill: #ffffff;
+    -fx-font-size: 13px;
+}
+
+.toast-ok {
+    -fx-background-color: #0f766e;
+}
+
+.toast-error {
+    -fx-background-color: #b91c1c;
+}
