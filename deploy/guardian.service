@@ -1,0 +1,35 @@
+# SeatKeeper 守护节点 systemd 样例（机器 B 为 Linux 时使用）
+#
+# 安装：
+#   sudo cp deploy/guardian.service /etc/systemd/system/seatkeeper-guardian.service
+#   sudo install -d -m 750 /etc/seatkeeper
+#   sudo cp .env.example /etc/seatkeeper/guardian.env   # 改成真实值，至少含 INTERNAL_TOKEN 与 GUARDIAN_SERVICE_BASE_URL
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now seatkeeper-guardian
+#
+# 验证：
+#   systemctl status seatkeeper-guardian
+#   journalctl -u seatkeeper-guardian -n 20 --no-pager
+
+[Unit]
+Description=SeatKeeper 守护节点（每 30 秒推进超时释放与正常完成）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=seatkeeper
+Group=seatkeeper
+WorkingDirectory=/opt/seatkeeper
+EnvironmentFile=/etc/seatkeeper/guardian.env
+ExecStart=/usr/bin/java -jar /opt/seatkeeper/seatkeeper-guardian.jar
+# 异常退出自动拉起；停机时先发 SIGTERM，让守护节点打完 event=stop 再退。
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
