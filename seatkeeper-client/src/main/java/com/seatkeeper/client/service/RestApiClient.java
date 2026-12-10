@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 真实服务端数据源，严格按 contracts/openapi.yaml 实现：
  * 响应统一是 {code,message,data} 信封，成功 code=OK；
- * 座位接口只返回 AVAILABLE/DISABLED，占用冲突由创建预约时服务端裁决（409 SEAT_TAKEN）。
+ * /api/v1/seats 可选带 slotStart 参数，传入后返回 AVAILABLE/RESERVED/IN_USE/DISABLED 四种展示状态。
  */
 public class RestApiClient implements ApiClient {
 
@@ -101,6 +101,9 @@ public class RestApiClient implements ApiClient {
         String floor = parts.length > 1 ? parts[0] : "";
         String room = parts.length > 1 ? parts[1] : parts[0];
         String path = "/api/v1/seats?room=" + enc(room) + (floor.isBlank() ? "" : "&floor=" + enc(floor));
+        if (slotStart != null) {
+            path += "&slotStart=" + enc(formatTime(slotStart));
+        }
         JsonNode array = data("GET", path, null, null);
         List<Seat> seats = new ArrayList<>();
         int index = 0;
@@ -115,7 +118,7 @@ public class RestApiClient implements ApiClient {
                     text(item, "room"),
                     text(item, "floor") + "F",
                     row, col,
-                    "DISABLED".equals(text(item, "status")) ? Seat.Status.DISABLED : Seat.Status.AVAILABLE));
+                    parseSeatStatus(text(item, "status"))));
         }
         return seats;
     }
@@ -229,6 +232,17 @@ public class RestApiClient implements ApiClient {
             return Reservation.Status.valueOf(value);
         } catch (IllegalArgumentException e) {
             return Reservation.Status.RESERVED;
+        }
+    }
+
+    private Seat.Status parseSeatStatus(String value) {
+        if (value == null || value.isBlank()) {
+            return Seat.Status.AVAILABLE;
+        }
+        try {
+            return Seat.Status.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            return Seat.Status.AVAILABLE;
         }
     }
 
