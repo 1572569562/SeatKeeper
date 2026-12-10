@@ -100,6 +100,14 @@ public final class FakeService implements AutoCloseable {
     }
 
     /**
+     * @param suffix 路径后缀，例如 expire-batch
+     * @return 命中该路径的请求数
+     */
+    public long countPath(String suffix) {
+        return calls.stream().filter(call -> call.path().endsWith(suffix)).count();
+    }
+
+    /**
      * 清空请求记录。
      */
     public void reset() {
