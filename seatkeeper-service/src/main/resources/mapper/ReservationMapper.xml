@@ -91,4 +91,9 @@
             <if test="to != null">AND slot_start &lt; #{to}</if>
         </where>
     </select>
+    <!-- 只取活动预约，取消/过期/完成会自动从结果中消失。 -->
+    <select id="listSeatOccupancy" resultType="cn.edu.stu.seatkeeper.model.po.SeatOccupancyRow">
+        SELECT seat_id, status FROM reservation
+        WHERE slot_start = #{slotStart} AND status IN ('RESERVED', 'CHECKED_IN')
+    </select>
 </mapper>

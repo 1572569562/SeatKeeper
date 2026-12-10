@@ -115,4 +115,10 @@ public interface ReservationMapper {
      */
     cn.edu.stu.seatkeeper.model.po.ReservationStatsRow countStats(
             @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+    /**
+     * 读取指定时段仍占用座位的活动预约，用于把座位图渲染成"已预约/使用中"。
+     * @param slotStart 时段起点，必须精确命中 slot
+     */
+    List<cn.edu.stu.seatkeeper.model.po.SeatOccupancyRow> listSeatOccupancy(
+            @Param("slotStart") LocalDateTime slotStart);
 }
