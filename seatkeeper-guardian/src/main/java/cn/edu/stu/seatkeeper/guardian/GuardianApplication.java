@@ -1,10 +1,16 @@
 package cn.edu.stu.seatkeeper.guardian;
 
+import cn.edu.stu.seatkeeper.guardian.client.BatchClient;
 import cn.edu.stu.seatkeeper.guardian.config.ConfigException;
 import cn.edu.stu.seatkeeper.guardian.config.GuardianConfig;
 import cn.edu.stu.seatkeeper.guardian.log.EventLog;
 import cn.edu.stu.seatkeeper.guardian.log.Logging;
+import cn.edu.stu.seatkeeper.guardian.metrics.RoundMetrics;
+import cn.edu.stu.seatkeeper.guardian.round.GuardianTick;
+import cn.edu.stu.seatkeeper.guardian.round.RoundRunner;
+import cn.edu.stu.seatkeeper.guardian.scheduling.RoundScheduler;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
 import java.util.logging.Logger;
 
 /**
@@ -42,7 +48,11 @@ public final class GuardianApplication {
             return;
         }
         Logging.init(config);
-        Runtime.getRuntime().addShutdownHook(new Thread(Logging::close, "guardian-log-close"));
+        BatchClient client = new BatchClient(config);
+        RoundMetrics metrics = new RoundMetrics();
+        RoundRunner runner = new RoundRunner(config, client);
+        GuardianTick tick = new GuardianTick(runner, metrics);
+
         EventLog.info(LOGGER, "start",
                 "once", once,
                 "base_url", config.serviceBaseUrl(),
@@ -50,8 +60,51 @@ public final class GuardianApplication {
                 "batch_limit", config.batchLimit(),
                 "max_rounds", config.maxRounds(),
                 "pid", ProcessHandle.current().pid());
-        EventLog.info(LOGGER, "stop", "reason", once ? "once" : "scheduler-not-started");
-        Logging.close();
+
+        if (once) {
+            int code = runOnce(tick);
+            client.close();
+            Logging.close();
+            System.exit(code);
+            return;
+        }
+
+        RoundScheduler scheduler = new RoundScheduler(config, tick);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            EventLog.info(LOGGER, "stop", "reason", "shutdown");
+            scheduler.stop();
+            client.close();
+            Logging.close();
+        }, "guardian-shutdown"));
+        scheduler.start();
+        awaitShutdown();
+    }
+
+    /**
+     * 只跑一轮，供脚本与联调使用。
+     *
+     * @param tick 一轮动作
+     * @return 进程退出码：0 成功，1 失败
+     */
+    private static int runOnce(GuardianTick tick) {
+        try {
+            tick.run(true);
+            EventLog.info(LOGGER, "stop", "reason", "once");
+            return 0;
+        } catch (RuntimeException error) {
+            EventLog.error(LOGGER, "once_failed", error,
+                    "error_class", error.getClass().getSimpleName());
+            return 1;
+        }
+    }
+
+    /** 主线程阻塞，直到进程收到退出信号。 */
+    private static void awaitShutdown() {
+        try {
+            new CountDownLatch(1).await();
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** 打印用法；参数错误时也给同一份说明。 */
