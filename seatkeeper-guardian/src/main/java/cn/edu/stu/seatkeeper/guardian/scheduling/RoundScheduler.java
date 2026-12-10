@@ -1,7 +1,10 @@
 package cn.edu.stu.seatkeeper.guardian.scheduling;
 
+import cn.edu.stu.seatkeeper.guardian.client.InternalApiException;
+import cn.edu.stu.seatkeeper.guardian.client.Reason;
 import cn.edu.stu.seatkeeper.guardian.config.GuardianConfig;
 import cn.edu.stu.seatkeeper.guardian.log.EventLog;
+import cn.edu.stu.seatkeeper.guardian.retry.Backoff;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -14,6 +17,8 @@ import java.util.logging.Logger;
  *
  * <p>刻意不用 {@code scheduleAtFixedRate}：上一轮如果因为网络慢拖长，定时器会堆积补偿，
  * 而守护节点宁可晚 30 秒，也不要并发跑两轮去抢同一批预约。
+ *
+ * <p>失败后的等待时间由 {@link Backoff} 决定：网络与 5xx 指数退避，令牌/参数错误固定 5 分钟重试。
  */
 public final class RoundScheduler {
 
@@ -33,15 +38,18 @@ public final class RoundScheduler {
     private final ScheduledExecutorService executor;
     private final Tick tick;
     private final LongSupplier delayMillis;
+    private final Backoff backoff;
+    private final long configurationRetryMillis;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private boolean firstTick = true;
+    private int failureStreak;
 
     /**
-     * @param config 配置，只用于日志
+     * @param config 配置
      * @param tick 一轮动作
      */
     public RoundScheduler(GuardianConfig config, Tick tick) {
-        this(config, tick, config::intervalMillis);
+        this(config, tick, config::intervalMillis, new Backoff(), Backoff.CONFIGURATION_RETRY_MILLIS);
     }
 
     /**
@@ -49,11 +57,25 @@ public final class RoundScheduler {
      *
      * @param config 配置
      * @param tick 一轮动作
-     * @param delayMillis 两次调度之间的延迟
+     * @param delayMillis 正常间隔
      */
     RoundScheduler(GuardianConfig config, Tick tick, LongSupplier delayMillis) {
+        this(config, tick, delayMillis, new Backoff(), Backoff.CONFIGURATION_RETRY_MILLIS);
+    }
+
+    /**
+     * @param config 配置
+     * @param tick 一轮动作
+     * @param delayMillis 正常间隔
+     * @param backoff 退避策略
+     * @param configurationRetryMillis 配置错误时的固定重试间隔
+     */
+    RoundScheduler(GuardianConfig config, Tick tick, LongSupplier delayMillis,
+                   Backoff backoff, long configurationRetryMillis) {
         this.tick = tick;
         this.delayMillis = delayMillis;
+        this.backoff = backoff;
+        this.configurationRetryMillis = configurationRetryMillis;
         this.executor = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "guardian-scheduler");
             thread.setDaemon(true);
@@ -94,6 +116,19 @@ public final class RoundScheduler {
     }
 
     /**
+     * 计算失败后的等待时间；抽成包内方法便于单测直接断言。
+     *
+     * @param error 本轮抛出的异常
+     * @return 毫秒数
+     */
+    long delayAfterFailure(RuntimeException error) {
+        if (error instanceof InternalApiException apiError && !apiError.reason().retryable()) {
+            return configurationRetryMillis;
+        }
+        return backoff.delayFor(failureStreak);
+    }
+
+    /**
      * @param delay 延迟毫秒
      */
     private void scheduleNext(long delay) {
@@ -109,14 +144,47 @@ public final class RoundScheduler {
     private void runOnce() {
         boolean current = firstTick;
         firstTick = false;
+        long next = delayMillis.getAsLong();
         try {
             tick.run(current);
+            if (failureStreak > 0) {
+                EventLog.info(LOGGER, "recovered", "failure_streak", failureStreak);
+            }
+            failureStreak = 0;
+            next = delayMillis.getAsLong();
         } catch (RuntimeException error) {
-            // 退避策略在 S7 接管；此处先保证线程存活并留下可定位的日志。
-            EventLog.error(LOGGER, "tick_failed", error,
-                    "error_class", error.getClass().getSimpleName());
+            failureStreak++;
+            next = delayAfterFailure(error);
+            logFailure(error, next);
         } finally {
-            scheduleNext(delayMillis.getAsLong());
+            scheduleNext(next);
         }
+    }
+
+    /**
+     * @param error 失败原因
+     * @param next 下次等待毫秒
+     */
+    private void logFailure(RuntimeException error, long next) {
+        if (error instanceof InternalApiException apiError) {
+            Reason reason = apiError.reason();
+            if (reason == Reason.HTTP_401 || reason == Reason.HTTP_4XX) {
+                EventLog.error(LOGGER, reason == Reason.HTTP_401 ? "auth_failed" : "config_error", error,
+                        "hint", "检查 INTERNAL_TOKEN 与服务地址",
+                        "next_ms", next,
+                        "failure_streak", failureStreak,
+                        "status", apiError.status());
+                return;
+            }
+            EventLog.warn(LOGGER, "backoff", "reason", reason.name(),
+                    "next_ms", next,
+                    "failure_streak", failureStreak,
+                    "status", apiError.status());
+            return;
+        }
+        EventLog.error(LOGGER, "backoff", error,
+                "reason", "UNEXPECTED",
+                "next_ms", next,
+                "failure_streak", failureStreak);
     }
 }

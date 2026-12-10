@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cn.edu.stu.seatkeeper.guardian.config.GuardianConfig;
+import cn.edu.stu.seatkeeper.guardian.retry.Backoff;
+import java.util.Random;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -52,7 +54,7 @@ class RoundSchedulerTest {
                 throw new IllegalStateException("模拟服务不可用");
             }
             after.countDown();
-        }, () -> 30L);
+        }, () -> 30L, new Backoff(30, 60, new Random()), 30L);
         scheduler.start();
         try {
             assertTrue(after.await(2, TimeUnit.SECONDS), "异常后仍应继续调度");
