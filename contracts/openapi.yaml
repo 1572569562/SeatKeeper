@@ -89,7 +89,16 @@ paths:
   /api/v1/seats:
     get:
       tags: [catalog]
-      summary: 按阅览室/楼层查询座位
+      summary: 按阅览室/楼层查询座位（可带时段，返回占用状态）
+      description: |
+        不传 `slotStart` 时只返回座位配置状态（`AVAILABLE` / `DISABLED`）。
+        传入 `slotStart` 后，服务端按该时段的活动预约计算占用：
+        - `AVAILABLE`：该时段空闲
+        - `RESERVED`：已被预约，尚未签到
+        - `IN_USE`：已签到，使用中
+        - `DISABLED`：管理员停用（优先于占用状态）
+
+        该状态仅用于界面展示；并发抢座仍由数据库唯一索引裁决，冲突返回 409 `SEAT_TAKEN`。
       parameters:
         - name: room
           in: query
@@ -97,9 +106,14 @@ paths:
         - name: floor
           in: query
           schema: {type: integer}
+        - name: slotStart
+          in: query
+          required: false
+          description: 可选；传入后按此时段计算占用。必须是 slot 表中的固定起点。
+          schema: {type: string, format: date-time}
       responses:
         '200':
-          description: 座位列表（含 DISABLED，由客户端置灰）
+          description: 座位列表；`status` 为配置与占用的合并结果
           content:
             application/json:
               schema:
@@ -803,6 +817,13 @@ components:
       type: string
       enum: [AVAILABLE, DISABLED]
 
+    SeatViewStatus:
+      type: string
+      description: |
+        座位在"某个时段下"的展示状态。`AVAILABLE/DISABLED` 来自座位配置，
+        `RESERVED/IN_USE` 由该时段的活动预约计算得出；仅用于读接口，管理端写接口仍只接受 `AVAILABLE/DISABLED`。
+      enum: [AVAILABLE, RESERVED, IN_USE, DISABLED]
+
     LoginRequest:
       type: object
       required: [studentNo, password]
@@ -831,7 +852,7 @@ components:
         room: {type: string}
         floor: {type: integer}
         seatNo: {type: string, example: 'A-027'}
-        status: {$ref: '#/components/schemas/SeatStatus'}
+        status: {$ref: '#/components/schemas/SeatViewStatus'}
 
     SlotVO:
       type: object

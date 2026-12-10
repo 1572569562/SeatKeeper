@@ -6,6 +6,7 @@ import cn.edu.stu.seatkeeper.model.vo.SeatVO;
 import cn.edu.stu.seatkeeper.model.vo.SlotVO;
 import cn.edu.stu.seatkeeper.service.CatalogService;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -28,12 +29,16 @@ public class CatalogController {
     /**
      * @param room 阅览室，可为空
      * @param floor 楼层，可为空
+     * @param slotStart 时段起点，可为空；传入后返回该时段的占用状态
      * @return 座位列表
      */
     @GetMapping("/seats")
-    public Result<List<SeatVO>> seats(@RequestParam(required = false) String room,
-                                      @RequestParam(required = false) Integer floor) {
-        return ResultUtil.success(catalogService.listSeats(room, floor));
+    public Result<List<SeatVO>> seats(
+            @RequestParam(required = false) String room,
+            @RequestParam(required = false) Integer floor,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            OffsetDateTime slotStart) {
+        return ResultUtil.success(catalogService.listSeats(room, floor, slotStart));
     }
 
     /**
