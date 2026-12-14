@@ -14,13 +14,18 @@ public final class AppConfig {
 
     private static final String DEFAULT_MODE = "mock";
     private static final String DEFAULT_BASE_URL = "http://localhost:8080";
+    private static final String DEFAULT_GATEWAY_URL = "http://localhost:8082";
 
     private final String apiMode;
     private final String apiBaseUrl;
+    private final String gatewayBaseUrl;
+    private final boolean gatewayEnabled;
 
-    private AppConfig(String apiMode, String apiBaseUrl) {
+    private AppConfig(String apiMode, String apiBaseUrl, String gatewayBaseUrl, boolean gatewayEnabled) {
         this.apiMode = apiMode;
         this.apiBaseUrl = apiBaseUrl;
+        this.gatewayBaseUrl = gatewayBaseUrl;
+        this.gatewayEnabled = gatewayEnabled;
     }
 
     public static AppConfig load() {
@@ -34,7 +39,11 @@ public final class AppConfig {
         }
         String mode = System.getProperty("api.mode", props.getProperty("api.mode", DEFAULT_MODE));
         String baseUrl = System.getProperty("api.baseUrl", props.getProperty("api.baseUrl", DEFAULT_BASE_URL));
-        return new AppConfig(mode.trim(), baseUrl.trim());
+        String gatewayUrl = System.getProperty("gateway.baseUrl",
+                props.getProperty("gateway.baseUrl", DEFAULT_GATEWAY_URL));
+        boolean gatewayOn = Boolean.parseBoolean(System.getProperty("gateway.enabled",
+                props.getProperty("gateway.enabled", "true")));
+        return new AppConfig(mode.trim(), baseUrl.trim(), gatewayUrl.trim(), gatewayOn);
     }
 
     public String getApiMode() {
@@ -43,6 +52,15 @@ public final class AppConfig {
 
     public String getApiBaseUrl() {
         return apiBaseUrl;
+    }
+
+    /** 通知网关地址；空串表示不经过网关，直接轮询预约服务 */
+    public String getGatewayBaseUrl() {
+        return gatewayBaseUrl;
+    }
+
+    public boolean isGatewayEnabled() {
+        return gatewayEnabled && !gatewayBaseUrl.isBlank();
     }
 
     public boolean isRestMode() {

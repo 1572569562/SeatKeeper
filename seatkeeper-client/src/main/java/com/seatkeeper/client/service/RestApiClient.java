@@ -34,6 +34,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * 真实服务端数据源，严格按 contracts/openapi.yaml 实现：
  * 响应统一是 {code,message,data} 信封，成功 code=OK；
  * /api/v1/seats 可选带 slotStart 参数，传入后返回 AVAILABLE/RESERVED/IN_USE/DISABLED 四种展示状态。
+ *
+ * <p>通知走成员六的通知网关（W5 补拉协议）：客户端只认一个游标 lastConfirmedId，
+ * 每次轮询交回网关，网关按 (userId, session, afterId) 补发断线期间的通知。
+ * 网关不可用（W8 停网关演练）时自动回退直连预约服务，业务功能不中断。</p>
  */
 public class RestApiClient implements ApiClient {
 
@@ -42,14 +46,37 @@ public class RestApiClient implements ApiClient {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ISO_LOCAL_DATE;
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final int GRID_COLUMNS = 8;
+    private static final int POLL_LIMIT = 100;
+    private static final int POLL_MAX_ROUNDS = 5;
 
     private final String baseUrl;
+    private final String gatewayBaseUrl;
+    private final boolean gatewayEnabled;
+    private final LocalNotificationCursorStore cursorStore;
     private final HttpClient http;
     private final Map<String, UserSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, GatewaySession> gatewaySessions = new ConcurrentHashMap<>();
+    private final Map<String, Long> confirmedCursors = new ConcurrentHashMap<>();
+
+    private record GatewaySession(String sessionId, long userId, String clientId) {
+    }
 
     public RestApiClient(String baseUrl) {
+        this(baseUrl, null, false, new LocalNotificationCursorStore());
+    }
+
+    public RestApiClient(String baseUrl, String gatewayBaseUrl, boolean gatewayEnabled) {
+        this(baseUrl, gatewayBaseUrl, gatewayEnabled, new LocalNotificationCursorStore());
+    }
+
+    public RestApiClient(String baseUrl, String gatewayBaseUrl, boolean gatewayEnabled,
+                         LocalNotificationCursorStore cursorStore) {
         String url = baseUrl == null ? "" : baseUrl.trim();
         this.baseUrl = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+        String gateway = gatewayBaseUrl == null ? "" : gatewayBaseUrl.trim();
+        this.gatewayBaseUrl = gateway.endsWith("/") ? gateway.substring(0, gateway.length() - 1) : gateway;
+        this.gatewayEnabled = gatewayEnabled && !this.gatewayBaseUrl.isBlank();
+        this.cursorStore = cursorStore == null ? new LocalNotificationCursorStore() : cursorStore;
         this.http = HttpClient.newBuilder()
                 .connectTimeout(java.time.Duration.ofSeconds(3))
                 .build();
@@ -67,7 +94,7 @@ public class RestApiClient implements ApiClient {
                 .put("password", password);
         JsonNode data = data("POST", "/api/v1/auth/login", body, null);
         UserSession session = new UserSession(
-                text(data, "token"), studentNo, text(data, "name"),
+                text(data, "token"), data.path("userId").asLong(), studentNo, text(data, "name"),
                 data.path("credit").asInt(80), text(data, "role"));
         sessions.put(session.token(), session);
         return session;
@@ -167,30 +194,61 @@ public class RestApiClient implements ApiClient {
 
     @Override
     public List<NotificationItem> notifications(String token, long afterId) {
-        List<NotificationItem> list = new ArrayList<>();
-        long cursor = afterId;
-        for (int page = 0; page < 5; page++) {
-            JsonNode data = data("GET", "/api/v1/notifications?afterId=" + cursor + "&limit=100", null, token);
-            for (JsonNode item : data.path("items")) {
-                list.add(new NotificationItem(
-                        item.path("id").asLong(),
-                        text(item, "type"),
-                        text(item, "content"),
-                        parseTime(text(item, "createdAt")),
-                        item.path("readFlag").asBoolean(false)));
-            }
-            cursor = data.path("lastId").asLong(cursor);
-            if (!data.path("hasMore").asBoolean(false)) {
-                break;
-            }
+        if (!gatewayEnabled) {
+            return directNotifications(token, afterId);
         }
-        return list;
+        try {
+            return gatewayNotifications(token, afterId);
+        } catch (ApiException error) {
+            if (!isGatewayUnavailable(error)) {
+                throw error;
+            }
+            System.err.println("[client] 通知网关不可用（" + error.getCode() + "），回退直连预约服务");
+            return directNotifications(token, afterId);
+        }
+    }
+
+    @Override
+    public long notificationCursor(String token) {
+        UserSession session = sessions.get(token);
+        if (session == null) {
+            return 0L;
+        }
+        return confirmedCursors.computeIfAbsent(token, key -> cursorStore.load(session.studentNo()));
+    }
+
+    @Override
+    public void confirmNotificationCursor(String token, long notificationId) {
+        if (notificationId <= 0) {
+            return;
+        }
+        UserSession session = sessions.get(token);
+        if (session == null) {
+            return;
+        }
+        confirmedCursors.merge(token, notificationId, Math::max);
+        cursorStore.save(session.studentNo(), confirmedCursors.get(token));
+    }
+
+    @Override
+    public List<NotificationItem> notificationHistory(String token) {
+        return directNotifications(token, 0L);
+    }
+
+    @Override
+    public void resetNotificationCursor(String token) {
+        UserSession session = sessions.get(token);
+        if (session == null) {
+            return;
+        }
+        confirmedCursors.put(token, 0L);
+        cursorStore.clear(session.studentNo());
     }
 
     @Override
     public void markNotificationsRead(String token) {
         List<Long> unread = new ArrayList<>();
-        for (NotificationItem item : notifications(token, 0)) {
+        for (NotificationItem item : notificationHistory(token)) {
             if (!item.isRead()) {
                 unread.add(item.getId());
             }
@@ -210,6 +268,112 @@ public class RestApiClient implements ApiClient {
             throw new ApiException("TOKEN_INVALID", "登录已失效，请重新登录");
         }
         return session;
+    }
+
+    // ---- 通知网关：会话管理 + 按游标补拉 ----
+
+    private List<NotificationItem> gatewayNotifications(String token, long afterId) {
+        UserSession session = sessions.get(token);
+        if (session == null) {
+            // 不是本客户端登录的 token（比如测试直接构造），退回直连，行为可预测
+            return directNotifications(token, afterId);
+        }
+        String sessionId = ensureGatewaySession(token, session, afterId);
+        List<NotificationItem> list = new ArrayList<>();
+        long cursor = Math.max(0L, afterId);
+        for (int round = 0; round < POLL_MAX_ROUNDS; round++) {
+            JsonNode data;
+            try {
+                data = gatewayData("GET", "/api/v1/gateway/notifications?sessionId=" + enc(sessionId)
+                        + "&afterId=" + cursor + "&limit=" + POLL_LIMIT, null);
+            } catch (ApiException error) {
+                if (isGatewaySessionGone(error)) {
+                    // 网关重启 / 会话被挤掉 / 空闲过期：用同一个游标重建会话后继续
+                    sessionId = createGatewaySession(token, session, cursor);
+                    continue;
+                }
+                throw error;
+            }
+            for (JsonNode item : data.path("items")) {
+                list.add(new NotificationItem(
+                        item.path("id").asLong(),
+                        text(item, "type"),
+                        text(item, "content"),
+                        parseTime(text(item, "createdAt")),
+                        item.path("readFlag").asBoolean(false)));
+            }
+            long lastId = data.path("lastId").asLong(cursor);
+            boolean hasMore = data.path("hasMore").asBoolean(false);
+            if (lastId <= cursor && !hasMore) {
+                break;
+            }
+            cursor = Math.max(cursor, lastId);
+            if (!hasMore) {
+                break;
+            }
+        }
+        return list;
+    }
+
+    private String ensureGatewaySession(String token, UserSession session, long afterId) {
+        GatewaySession current = gatewaySessions.get(token);
+        if (current != null && current.userId() == session.userId() && !current.sessionId().isBlank()) {
+            return current.sessionId();
+        }
+        return createGatewaySession(token, session, afterId);
+    }
+
+    private String createGatewaySession(String token, UserSession session, long afterId) {
+        String clientId = clientIdFor(session);
+        ObjectNode body = MAPPER.createObjectNode()
+                .put("userId", session.userId())
+                .put("clientId", clientId)
+                .put("afterId", Math.max(0L, afterId));
+        JsonNode data = gatewayData("POST", "/api/v1/gateway/sessions", body);
+        String sessionId = text(data, "sessionId");
+        gatewaySessions.put(token, new GatewaySession(sessionId, session.userId(), clientId));
+        return sessionId;
+    }
+
+    /** 网关的 clientId 上限 64 字符；同机同学号固定，重连时网关会复用旧会话 */
+    private String clientIdFor(UserSession session) {
+        String raw = "javafx-" + (session.studentNo() == null ? "" : session.studentNo().trim());
+        return raw.length() <= 64 ? raw : raw.substring(0, 64);
+    }
+
+    private boolean isGatewaySessionGone(ApiException error) {
+        return "SESSION_NOT_FOUND".equals(error.getCode()) || "SESSION_EVICTED".equals(error.getCode());
+    }
+
+    /** 只有"网关本身连不上/正忙"才回退直连；业务错误（比如 400 参数错）必须原样抛给界面 */
+    private boolean isGatewayUnavailable(ApiException error) {
+        String code = error.getCode();
+        return "NETWORK".equals(code) || "HTTP_502".equals(code) || "HTTP_503".equals(code)
+                || "HTTP_504".equals(code) || "UPSTREAM_UNAVAILABLE".equals(code);
+    }
+
+    // ---- 直连预约服务（回退路径 / 通知中心历史） ----
+
+    private List<NotificationItem> directNotifications(String token, long afterId) {
+        List<NotificationItem> list = new ArrayList<>();
+        long cursor = afterId;
+        for (int page = 0; page < POLL_MAX_ROUNDS; page++) {
+            JsonNode data = data("GET", "/api/v1/notifications?afterId=" + cursor + "&limit=" + POLL_LIMIT,
+                    null, token);
+            for (JsonNode item : data.path("items")) {
+                list.add(new NotificationItem(
+                        item.path("id").asLong(),
+                        text(item, "type"),
+                        text(item, "content"),
+                        parseTime(text(item, "createdAt")),
+                        item.path("readFlag").asBoolean(false)));
+            }
+            cursor = data.path("lastId").asLong(cursor);
+            if (!data.path("hasMore").asBoolean(false)) {
+                break;
+            }
+        }
+        return list;
     }
 
     private Reservation toReservation(JsonNode item) {
@@ -256,7 +420,14 @@ public class RestApiClient implements ApiClient {
     }
 
     private JsonNode data(String method, String path, JsonNode body, String token) {
-        String text = send(method, path, body, token);
+        return parseEnvelope(send(baseUrl, method, path, body, token));
+    }
+
+    private JsonNode gatewayData(String method, String path, JsonNode body) {
+        return parseEnvelope(send(gatewayBaseUrl, method, path, body, null));
+    }
+
+    private JsonNode parseEnvelope(String text) {
         try {
             JsonNode root = MAPPER.readTree(text == null || text.isBlank() ? "{}" : text);
             String code = root.path("code").asText("");
@@ -273,10 +444,10 @@ public class RestApiClient implements ApiClient {
         }
     }
 
-    private String send(String method, String path, JsonNode body, String token) {
+    private String send(String base, String method, String path, JsonNode body, String token) {
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(URI.create(baseUrl + path))
+                    .uri(URI.create(base + path))
                     .timeout(java.time.Duration.ofSeconds(8))
                     .header("Accept", "application/json");
             if (token != null) {
@@ -308,7 +479,7 @@ public class RestApiClient implements ApiClient {
         } catch (ApiException e) {
             throw e;
         } catch (Exception e) {
-            throw new ApiException("NETWORK", "无法连接预约服务：" + baseUrl);
+            throw new ApiException("NETWORK", "无法连接服务：" + base);
         }
     }
 

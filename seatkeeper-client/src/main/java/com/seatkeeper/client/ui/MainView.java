@@ -1,5 +1,6 @@
 package com.seatkeeper.client.ui;
 
+import com.seatkeeper.client.model.NotificationItem;
 import com.seatkeeper.client.model.Reservation;
 import com.seatkeeper.client.model.Room;
 import com.seatkeeper.client.model.Seat;
@@ -412,10 +413,35 @@ public class MainView extends StackPane {
     }
 
     private void refreshUnread() {
-        UiKit.async(() -> api.notifications(session.token(), 0), items -> {
-            int unread = (int) items.stream().filter(item -> !item.isRead()).count();
-            if (!firstUnreadFetch && unread > unreadCount) {
-                UiKit.toast(this, "收到新通知", false);
+        UiKit.async(() -> {
+            String token = session.token();
+            long cursor = api.notificationCursor(token);
+            List<NotificationItem> history = api.notificationHistory(token);
+            long maxKnown = 0;
+            for (NotificationItem item : history) {
+                maxKnown = Math.max(maxKnown, item.getId());
+            }
+            boolean stale = cursor > maxKnown;
+            if (stale) {
+                // 服务端执行过 reset-demo，通知 id 从头开始，旧游标会永远"超前"
+                api.resetNotificationCursor(token);
+                cursor = 0;
+            }
+            List<NotificationItem> fresh = stale ? history : api.notifications(token, cursor);
+            long confirmed = cursor;
+            for (NotificationItem item : fresh) {
+                confirmed = Math.max(confirmed, item.getId());
+            }
+            if (confirmed > cursor) {
+                api.confirmNotificationCursor(token, confirmed);
+            }
+            int unread = (int) history.stream().filter(item -> !item.isRead()).count();
+            return new UnreadSnapshot(unread, fresh.size());
+        }, snapshot -> {
+            int unread = snapshot.unread();
+            if (snapshot.fresh() > 0) {
+                UiKit.toast(this, firstUnreadFetch ? "补拉到 " + snapshot.fresh() + " 条离线通知"
+                        : "收到 " + snapshot.fresh() + " 条新通知", false);
             }
             firstUnreadFetch = false;
             unreadCount = unread;
@@ -427,7 +453,8 @@ public class MainView extends StackPane {
             setConnected(true);
         }, error -> setConnected(false));
     }
-
+    private record UnreadSnapshot(int unread, int fresh) {
+    }
     private void refreshCredit() {
         UiKit.async(() -> api.me(session.token()), user -> {
             creditLabel.setText("信用 " + user.credit());

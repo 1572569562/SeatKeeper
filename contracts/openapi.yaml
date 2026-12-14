@@ -833,9 +833,13 @@ components:
 
     LoginVO:
       type: object
-      required: [token, role, name, credit]
+      required: [token, userId, role, name, credit]
       properties:
         token: {type: string}
+        userId:
+          type: integer
+          format: int64
+          description: 用户主键；客户端持久化后作为通知网关的投递目标
         role: {type: string, enum: [STUDENT, ADMIN]}
         name: {type: string}
         credit: {type: integer, minimum: 0, maximum: 100}

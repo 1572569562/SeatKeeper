@@ -126,7 +126,7 @@ public class MockApiClient implements ApiClient {
         }
         String token = "mock-" + (++tokenSeq) + "-" + studentNo;
         sessions.put(token, studentNo);
-        return new UserSession(token, studentNo, account.name(), creditOf(studentNo), "STUDENT");
+        return new UserSession(token, mockUserId(studentNo), studentNo, account.name(), creditOf(studentNo), "STUDENT");
     }
 
     @Override
@@ -270,12 +270,16 @@ public class MockApiClient implements ApiClient {
     public UserSession me(String token) {
         String studentNo = requireStudent(token);
         Account account = accounts.get(studentNo);
-        return new UserSession(token, studentNo, account.name(), creditOf(studentNo), "STUDENT");
+        return new UserSession(token, mockUserId(studentNo), studentNo, account.name(), creditOf(studentNo), "STUDENT");
+    }
+
+    /** mock 用户主键：稳定但不与真实库冲突，界面用不到，只为会话字段完整 */
+    private static long mockUserId(String studentNo) {
+        return 900000L + Math.abs(studentNo.hashCode() % 100000L);
     }
 
     @Override
-    public void maintenance() {
-        LocalDateTime now = now();
+    public void maintenance() {        LocalDateTime now = now();
         for (Reservation reservation : reservations.values()) {
             if (reservation.getStatus() == Reservation.Status.RESERVED
                     && now.isAfter(reservation.getCheckInDeadline())) {
