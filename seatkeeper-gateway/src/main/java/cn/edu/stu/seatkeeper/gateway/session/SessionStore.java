@@ -2,7 +2,6 @@ package cn.edu.stu.seatkeeper.gateway.session;
 
 import cn.edu.stu.seatkeeper.gateway.config.GatewayProperties;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -74,6 +73,23 @@ public class SessionStore {
      * @return 新会话与被踢掉的旧会话（没有则为 {@code null}）
      */
     public Created create(long userId, String clientId, Long afterId) {
+        return create(userId, clientId, afterId, Transport.POLL);
+    }
+
+    /**
+     * 创建或复用会话，并指定投递通道（W6 WebSocket 用 {@link Transport#WS}）。
+     *
+     * <p>{@code afterId} 的语义按通道不同：POLL 走 {@link GatewaySession#resumeFrom}（只增不减，
+     * 由收件箱回放）；WS 由调用方在建连后按需 {@link GatewaySession#rewindCursor} 回退游标。
+     * 这里只负责把初始游标设成客户端断点，保证新会话不会从 0 重放。
+     *
+     * @param userId 用户标识
+     * @param clientId 客户端设备标识
+     * @param afterId 客户端已确认的最大通知 id，{@code null} 表示从头拉
+     * @param transport 投递通道
+     * @return 新会话与被踢掉的旧会话（没有则为 {@code null}）
+     */
+    public Created create(long userId, String clientId, Long afterId, Transport transport) {
         long resume = afterId == null ? 0L : Math.max(0L, afterId);
         Instant now = Instant.now(clock);
         ConcurrentHashMap<String, GatewaySession> sessions =
@@ -109,14 +125,14 @@ public class SessionStore {
                 }
             }
             GatewaySession session = new GatewaySession(UUID.randomUUID().toString(), userId, clientId,
-                Transport.POLL, properties.getSession().getInboxCapacity(), now);
+                transport, properties.getSession().getInboxCapacity(), now);
             if (resume > 0) {
                 session.resumeFrom(resume, now);
-                log.info("session_created_resumed sessionId={} userId={} clientId={} afterId={}",
-                    session.getSessionId(), userId, clientId, resume);
+                log.info("session_created_resumed sessionId={} userId={} clientId={} afterId={} transport={}",
+                    session.getSessionId(), userId, clientId, resume, transport);
             } else {
-                log.info("session_created sessionId={} userId={} clientId={}",
-                    session.getSessionId(), userId, clientId);
+                log.info("session_created sessionId={} userId={} clientId={} transport={}",
+                    session.getSessionId(), userId, clientId, transport);
             }
             sessions.put(session.getSessionId(), session);
             byId.put(session.getSessionId(), session);
@@ -188,19 +204,25 @@ public class SessionStore {
     /**
      * 回收超时会话与被踢记录，每 30 秒一次。
      *
-     * <p>TTL 只作用于 POLL 会话的 {@code lastActiveAt}；WS 会话的心跳判定在 W6 单独做。
+     * <p>TTL 按通道取：POLL 会话 {@code gateway.session.ttl-seconds}（默认 300 秒，靠客户端轮询
+     * 续命）；WS 会话 {@code gateway.ws.ttl-seconds}（默认 90 秒，断线宽限，心跳判死另算）。
      */
     @Scheduled(fixedDelay = 30_000L, initialDelay = 30_000L)
     public void cleanupExpired() {
         Instant now = Instant.now(clock);
-        Duration ttl = Duration.ofSeconds(properties.getSession().getTtlSeconds());
         for (Map.Entry<String, GatewaySession> entry : byId.entrySet()) {
             GatewaySession session = entry.getValue();
-            if (session.getState() != SessionState.CLOSED
-                && session.getLastActiveAt().plus(ttl).isBefore(now)) {
+            if (session.getState() == SessionState.CLOSED) {
+                continue;
+            }
+            long ttlSeconds = session.getTransport() == Transport.WS
+                ? properties.getWs().getTtlSeconds()
+                : properties.getSession().getTtlSeconds();
+            if (session.getLastActiveAt().plusSeconds(ttlSeconds).isBefore(now)) {
                 remove(session);
-                log.info("session_expired sessionId={} userId={} lastActiveAt={}",
-                    session.getSessionId(), session.getUserId(), session.getLastActiveAt());
+                log.info("session_expired sessionId={} userId={} transport={} lastActiveAt={}",
+                    session.getSessionId(), session.getUserId(), session.getTransport(),
+                    session.getLastActiveAt());
             }
         }
         pruneEvicted();
