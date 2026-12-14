@@ -55,7 +55,7 @@ public class AuthServiceImpl implements AuthService {
         int score = credit == null ? 0 : credit.score();
         var restrictedUntil = credit == null || credit.restrictedUntil() == null
             ? null : credit.restrictedUntil().atOffset(ZoneOffset.ofHours(8));
-        return new LoginVO(jwtService.issue(user.id(), user.role()), user.role(), user.name(),
+        return new LoginVO(jwtService.issue(user.id(), user.role()), user.id(), user.role(), user.name(),
             score, restrictedUntil);
     }
 }

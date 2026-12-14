@@ -48,6 +48,27 @@ public interface ApiClient {
 
     void markNotificationsRead(String token);
 
+    /**
+     * 已确认收到的最大通知 id（断点续拉的游标）。Mock 模式没有持久化，返回 0；
+     * rest 模式由 LocalNotificationCursorStore 落盘，重启应用后仍能补拉断线期间的通知。
+     */
+    default long notificationCursor(String token) {
+        return 0L;
+    }
+
+    /** 确认游标；只允许前移，实现方必须做 max 合并 */
+    default void confirmNotificationCursor(String token, long notificationId) {
+    }
+
+    /** 服务端通知 id 被重置（reset-demo）后游标会"超前"，此时清空本地游标从头补拉 */
+    default void resetNotificationCursor(String token) {
+    }
+
+    /** 通知历史（从头拉取，供通知中心展示）；默认实现等于 afterId=0 的增量拉取 */
+    default List<NotificationItem> notificationHistory(String token) {
+        return notifications(token, 0L);
+    }
+
     /** 当前信用分；rest 模式返回最近一次登录/刷新得到的快照 */
     UserSession me(String token);
 

@@ -73,7 +73,7 @@ public final class NotificationDrawer {
         close.getStyleClass().add("primary-btn");
         close.setOnAction(event -> stage.close());
 
-        Runnable reload = () -> UiKit.async(() -> api.notifications(token, 0), items -> {
+        Runnable reload = () -> UiKit.async(() -> api.notificationHistory(token), items -> {
             List<NotificationItem> ordered = new ArrayList<>(items);
             ordered.sort(Comparator.comparing(NotificationItem::getCreatedAt).reversed());
             list.setItems(FXCollections.observableArrayList(ordered));

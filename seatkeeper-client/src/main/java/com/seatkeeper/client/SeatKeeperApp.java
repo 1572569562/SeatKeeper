@@ -27,7 +27,9 @@ public class SeatKeeperApp extends Application {
     public void start(Stage stage) {
         this.stage = stage;
         AppConfig config = AppConfig.load();
-        this.api = config.isRestMode() ? new RestApiClient(config.getApiBaseUrl()) : new MockApiClient();
+        this.api = config.isRestMode()
+                ? new RestApiClient(config.getApiBaseUrl(), config.getGatewayBaseUrl(), config.isGatewayEnabled())
+                : new MockApiClient();
 
         stage.setTitle("SeatKeeper 学生端");
         stage.setMinWidth(800);
