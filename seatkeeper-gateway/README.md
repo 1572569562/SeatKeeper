@@ -120,6 +120,27 @@ W4 只保证“在线时能收到”。W5 补的是“会话没了也能续上�
 - **404/410 不是致命错误**：两者响应体都提示“请带本地 afterId 重新 POST /sessions 续上”。
 - 客户端接入细节（伪代码、Java 片段、错误码处理）：[docs/网关客户端接入.md](../docs/网关客户端接入.md)。
 
+## W6：WebSocket 实时推送（已实现）
+
+W4/W5 的客户端每 2 秒问一次“有新通知吗”；W6 换成**有就推**：客户端一条长连接连到
+`ws://<D机>:8082/ws/notifications`，建连先补发离线积压，之后新通知直接推下去。
+
+- 握手参数 `userId`、`clientId`、可选 `afterId`；帧类型 `ready / notifications / ping / pong / ack / error`。
+- 与 HTTP 轮询共用会话存储：`gateway.session.max-per-user`（默认 3）、WS 会话空闲 TTL 90 秒。
+- 心跳 `heartbeat-ms`（30s）/ 判死 `dead-ms`（90s），超时发 4408 并回收会话；同 clientId 顶号 4409。
+- 断线补发：重连带 `afterId`，小于服务端游标就回退重发，**at-least-once**，客户端按 id 去重。
+- 协议细节：[docs/网关WebSocket协议.md](../docs/网关WebSocket协议.md)。
+
+验收（2026-12-14，`scripts/simulate-ws-clients.ps1`，三场景全过）：
+
+| 场景 | 断言 | 结果 |
+|---|---|---|
+| isolation | 用户 A 的 3 个连接都收到 3 条；用户 B 的 3 个连接一条都收不到 | PASS |
+| reconnect | 断线前收到 1 条；断线期间 1 条；带 afterId 重连只补 1 条、不重复 | PASS |
+| heartbeat | 不回 pong，17s 后（5s 心跳 / 15s 判死配置）收到 4408 并回收会话 | PASS |
+
+日志：`软件工程大实验/测试记录/logs/2026-12-14_w6_ws-drills.log`。
+
 ## 约定
 
 | 项 | 值 |
@@ -139,6 +160,6 @@ W4 只保证“在线时能收到”。W5 补的是“会话没了也能续上�
 | W3 | 部署到 D 机，C 机可访问 |
 | W4 | 2 秒轮询内部通知接口，投递给在线会话（A0）——已完成，见上节 |
 | W5 | afterId 补拉 + 断线重连联调——已完成，见上节 |
-| W6 | WebSocket（A1） |
+| W6 | WebSocket 实时推送（A1）——已完成，见上节 |
 | W7 | docker-compose / NSSM / CI |
 | W8 | 停网关演练 + 部署手册 |

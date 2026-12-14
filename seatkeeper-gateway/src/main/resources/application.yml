@@ -31,3 +31,11 @@ gateway:
     max-per-user: 4
     inbox-capacity: 200
     evicted-retention-seconds: 600
+  # W6：WebSocket 实时推送（/ws/notifications）。心跳 30 秒一次，90 秒没 pong 判死；
+  # WS 会话空闲 90 秒回收（断线宽限，重连带 clientId 可复用同一会话）。
+  ws:
+    heartbeat-ms: ${GATEWAY_WS_HEARTBEAT_MS:30000}
+    dead-ms: ${GATEWAY_WS_DEAD_MS:90000}
+    ttl-seconds: ${GATEWAY_WS_TTL_SECONDS:90}
+    max-send-failures: 3
+    send-timeout-ms: 3000

@@ -14,6 +14,7 @@ public class GatewayProperties {
     private final Service service = new Service();
     private final Poll poll = new Poll();
     private final Session session = new Session();
+    private final Ws ws = new Ws();
 
     /** @return 上游预约服务配置 */
     public Service getService() {
@@ -28,6 +29,11 @@ public class GatewayProperties {
     /** @return 会话配置 */
     public Session getSession() {
         return session;
+    }
+
+    /** @return WebSocket 配置 */
+    public Ws getWs() {
+        return ws;
     }
 
     /**
@@ -176,6 +182,65 @@ public class GatewayProperties {
 
         public void setEvictedRetentionSeconds(long evictedRetentionSeconds) {
             this.evictedRetentionSeconds = evictedRetentionSeconds;
+        }
+    }
+
+    /** WebSocket 参数（设计 §6 E5，W6）。 */
+    public static class Ws {
+
+        /** 心跳发送间隔（毫秒）。 */
+        private long heartbeatMs = 30000;
+
+        /** 多久没收到 pong 判死（毫秒）。 */
+        private long deadMs = 90000;
+
+        /** WS 会话空闲回收时间（秒）；断线宽限，重连可复用同一 sessionId。 */
+        private long ttlSeconds = 90;
+
+        /** 连续发送失败几次回收会话。 */
+        private int maxSendFailures = 3;
+
+        /** 单帧发送超时（毫秒）。 */
+        private int sendTimeoutMs = 3000;
+
+        public long getHeartbeatMs() {
+            return heartbeatMs;
+        }
+
+        public void setHeartbeatMs(long heartbeatMs) {
+            this.heartbeatMs = heartbeatMs;
+        }
+
+        public long getDeadMs() {
+            return deadMs;
+        }
+
+        public void setDeadMs(long deadMs) {
+            this.deadMs = deadMs;
+        }
+
+        public long getTtlSeconds() {
+            return ttlSeconds;
+        }
+
+        public void setTtlSeconds(long ttlSeconds) {
+            this.ttlSeconds = ttlSeconds;
+        }
+
+        public int getMaxSendFailures() {
+            return maxSendFailures;
+        }
+
+        public void setMaxSendFailures(int maxSendFailures) {
+            this.maxSendFailures = maxSendFailures;
+        }
+
+        public int getSendTimeoutMs() {
+            return sendTimeoutMs;
+        }
+
+        public void setSendTimeoutMs(int sendTimeoutMs) {
+            this.sendTimeoutMs = sendTimeoutMs;
         }
     }
 }

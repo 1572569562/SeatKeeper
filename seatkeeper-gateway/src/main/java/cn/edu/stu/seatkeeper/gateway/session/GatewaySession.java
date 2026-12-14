@@ -140,6 +140,34 @@ public final class GatewaySession {
     }
 
     /**
+     * 把游标**退回**客户端断点（WS 重连专用，与 {@link #resumeFrom} 方向相反）。
+     *
+     * <p>为什么需要：WS 没有收件箱可回放，网关游标只按"发送成功"推进；客户端断线期间
+     * 若网关已尝试发送但没收到确认，游标可能比客户端实际处理的位置更靠前。重连时客户端
+     * 带着自己的 {@code afterId}，网关把游标退回去，断线期间的通知就会被重新推送。
+     *
+     * <p>语义是 **at-least-once**：可能重复，客户端必须按 {@code id} 去重。
+     * 只在 {@code afterId < lastDeliveredId}（游标更旧）时倒退；更靠前的断点由
+     * {@link #resumeFrom} 处理，避免客户端谎报导致跳消息。
+     *
+     * @param afterId 客户端已确认的最大 id
+     * @param now 当前时刻
+     * @return 游标是否真的倒退了
+     */
+    public synchronized boolean rewindCursor(long afterId, Instant now) {
+        if (afterId >= lastDeliveredId) {
+            touch(now);
+            return false;
+        }
+        lastDeliveredId = afterId;
+        while (!inbox.isEmpty() && inbox.peekFirst().id() <= afterId) {
+            inbox.removeFirst();
+        }
+        touch(now);
+        return true;
+    }
+
+    /**
      * @param id 游标
      * @return 收件箱里是否还有该 id 之后的通知（决定 {@code hasMore}）
      */

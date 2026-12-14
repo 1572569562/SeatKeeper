@@ -11,6 +11,10 @@ import cn.edu.stu.seatkeeper.gateway.upstream.NotificationItem;
 import cn.edu.stu.seatkeeper.gateway.upstream.NotificationPage;
 import cn.edu.stu.seatkeeper.gateway.upstream.NotificationSource;
 import cn.edu.stu.seatkeeper.gateway.upstream.UpstreamException;
+import cn.edu.stu.seatkeeper.gateway.ws.WsConnectionRegistry;
+import cn.edu.stu.seatkeeper.gateway.ws.WsFrames;
+import cn.edu.stu.seatkeeper.gateway.ws.WsPusher;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +29,7 @@ class NotificationPollerTest {
     private GatewayProperties properties;
     private MutableClock clock;
     private SessionStore store;
+    private WsPusher wsPusher;
     private final AtomicReference<NotificationPage> nextPage = new AtomicReference<>();
     private final List<Long> requestedCursors = new ArrayList<>();
     private final AtomicReference<UpstreamException> failure = new AtomicReference<>();
@@ -45,10 +50,12 @@ class NotificationPollerTest {
         properties.getPoll().setMaxRounds(5);
         clock = new MutableClock(Instant.parse("2026-11-30T00:00:00Z"));
         store = new SessionStore(properties, clock);
+        wsPusher = new WsPusher(new WsConnectionRegistry(), new WsFrames(new ObjectMapper()),
+            store, properties, clock);
     }
 
     private NotificationPoller poller() {
-        return new NotificationPoller(store, source, properties, clock);
+        return new NotificationPoller(store, source, wsPusher, properties, clock);
     }
 
     private static NotificationItem item(long id) {
@@ -96,7 +103,7 @@ class NotificationPollerTest {
                 }
                 return NotificationPage.of(List.of(item(3)), 3L, false);
             }
-        }, properties, clock);
+        }, wsPusher, properties, clock);
 
         poller.pollUser(1L);
 
