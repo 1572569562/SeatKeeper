@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+ <modelVersion>4.0.0</modelVersion>
+ <parent>
+  <groupId>cn.edu.stu.seatkeeper</groupId>
+  <artifactId>seatkeeper</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <relativePath>../pom.xml</relativePath>
+ </parent>
+ <artifactId>seatkeeper-guardian</artifactId>
+ <description>守护节点：独立进程，每 30 秒调用内部批处理接口，不写数据库、不判业务规则</description>
+ <dependencies>
+  <!-- JSON 解析；版本由父 pom 的 Spring Boot BOM 托管，不在此处指定 -->
+  <dependency>
+   <groupId>com.fasterxml.jackson.core</groupId>
+   <artifactId>jackson-databind</artifactId>
+  </dependency>
+  <!-- 单测：JUnit 5 + JDK 自带 HttpServer 假服务，不需要数据库 -->
+  <dependency>
+   <groupId>org.junit.jupiter</groupId>
+   <artifactId>junit-jupiter</artifactId>
+   <scope>test</scope>
+  </dependency>
+ </dependencies>
+ <build>
+  <finalName>seatkeeper-guardian</finalName>
+  <plugins>
+   <plugin>
+    <groupId>org.apache.maven.plugins</groupId>
+    <artifactId>maven-jar-plugin</artifactId>
+    <version>3.4.2</version>
+    <configuration>
+     <archive>
+      <manifest>
+       <mainClass>cn.edu.stu.seatkeeper.guardian.GuardianApplication</mainClass>
+      </manifest>
+     </archive>
+    </configuration>
+   </plugin>   <plugin>
+    <groupId>org.apache.maven.plugins</groupId>
+    <artifactId>maven-shade-plugin</artifactId>
+    <version>3.6.0</version>
+    <executions>
+     <execution>
+      <phase>package</phase>
+      <goals><goal>shade</goal></goals>
+      <configuration>
+       <createDependencyReducedPom>false</createDependencyReducedPom>
+      </configuration>
+     </execution>
+    </executions>
+   </plugin>
+  </plugins>
+ </build>
+</project>
