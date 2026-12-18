@@ -39,7 +39,6 @@ public final class RoundScheduler {
     private final Tick tick;
     private final LongSupplier delayMillis;
     private final Backoff backoff;
-    private final long configurationRetryMillis;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private boolean firstTick = true;
     private int failureStreak;
@@ -49,7 +48,7 @@ public final class RoundScheduler {
      * @param tick 一轮动作
      */
     public RoundScheduler(GuardianConfig config, Tick tick) {
-        this(config, tick, config::intervalMillis, new Backoff(), Backoff.CONFIGURATION_RETRY_MILLIS);
+        this(config, tick, config::intervalMillis, new Backoff());
     }
 
     /**
@@ -60,7 +59,7 @@ public final class RoundScheduler {
      * @param delayMillis 正常间隔
      */
     RoundScheduler(GuardianConfig config, Tick tick, LongSupplier delayMillis) {
-        this(config, tick, delayMillis, new Backoff(), Backoff.CONFIGURATION_RETRY_MILLIS);
+        this(config, tick, delayMillis, new Backoff());
     }
 
     /**
@@ -68,14 +67,11 @@ public final class RoundScheduler {
      * @param tick 一轮动作
      * @param delayMillis 正常间隔
      * @param backoff 退避策略
-     * @param configurationRetryMillis 配置错误时的固定重试间隔
      */
-    RoundScheduler(GuardianConfig config, Tick tick, LongSupplier delayMillis,
-                   Backoff backoff, long configurationRetryMillis) {
+    RoundScheduler(GuardianConfig config, Tick tick, LongSupplier delayMillis, Backoff backoff) {
         this.tick = tick;
         this.delayMillis = delayMillis;
         this.backoff = backoff;
-        this.configurationRetryMillis = configurationRetryMillis;
         this.executor = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "guardian-scheduler");
             thread.setDaemon(true);
@@ -122,9 +118,7 @@ public final class RoundScheduler {
      * @return 毫秒数
      */
     long delayAfterFailure(RuntimeException error) {
-        if (error instanceof InternalApiException apiError && !apiError.reason().retryable()) {
-            return configurationRetryMillis;
-        }
+        // 工作单要求：超时、连接失败、非 2xx（含 401/4xx）统一按 30/60/120/240/300 秒退避，进程不退出。
         return backoff.delayFor(failureStreak);
     }
 

@@ -30,13 +30,13 @@ pwsh -File .\scripts\start-guardian.ps1 -Once -JavaHome $env:JAVA_HOME
 
 | 参数 | 环境变量 | 默认 | 说明 |
 |---|---|---|---|
-| `serviceBaseUrl` | `GUARDIAN_SERVICE_BASE_URL` | `http://127.0.0.1:8080` | B 机部署时改成 A 机内网地址 |
+| `serviceBaseUrl` | `GUARDIAN_SERVICE_BASE_URL`（兼容 `SERVICE_BASE_URL`） | `http://127.0.0.1:8080` | B 机部署时改成 A 机内网地址 |
 | `internalToken` | `INTERNAL_TOKEN` | `dev-internal-token-change-me` | 必须与 service 一致，≥16 字符 |
 | `intervalSeconds` | `GUARDIAN_INTERVAL_SECONDS` | `30` | 手册规定 30 秒一轮 |
 | `batchLimit` | `GUARDIAN_BATCH_LIMIT` | `100` | 服务端允许 1—200 |
 | `maxRounds` | `GUARDIAN_MAX_ROUNDS` | `5` | 单轮最多几批；启动首轮用 20 批补跑 |
 | `catchupRounds` | `GUARDIAN_CATCHUP_ROUNDS` | `20` | 首轮补跑上限，不能小于 `maxRounds` |
-| 连接/读超时 | `GUARDIAN_CONNECT_TIMEOUT_MS` / `GUARDIAN_READ_TIMEOUT_MS` | `2000` / `10000` | 超时按可重试处理 |
+| 连接/读超时 | `GUARDIAN_CONNECT_TIMEOUT_MS` / `GUARDIAN_READ_TIMEOUT_MS` | `5000` / `30000` | 超时按可重试处理 |
 | 日志文件 | `GUARDIAN_LOG_FILE` | 空（只打控制台） | 追加写入 UTF-8 |
 
 ## 日志与指标
@@ -58,8 +58,8 @@ pwsh -File .\scripts\start-guardian.ps1 -Once -JavaHome $env:JAVA_HOME
 
 ## 行为说明
 
-- **排水**：单轮内循环调接口，直到 `processed < limit` 或达到轮次上限。终止条件只看 `processed`——`skipped`（版本冲突）与 `failed`（单条异常）状态没变，下一轮还会被扫到，拿它们判停会死循环。
-- **退避**：网络与 5xx 按 30s→60s→120s→240s→300s 指数退避（±20% 抖动）；令牌/参数错误固定 5 分钟重试并打 ERROR，改对配置后自愈。
+- **排水**：单轮内循环调接口，直到 `processed < limit` 或达到轮次上限。终止条件只看 `processed`——`skipped`（版本冲突）与 `failed`（单条异常）状态没变，下一轮还会被扫到，拿它们判停会死循环。\n- **接口相互独立**：一轮里 `expire` 与 `complete` 各自捕获异常，一个失败仍会把另一个调完，最后统一交给调度器退避。
+- **退避**：连接拒绝、超时、非 2xx（含 401/4xx）统一按 30s→60s→120s→240s→300s 指数退避，默认不抖动；进程不退出，恢复成功后立刻回到 30 秒节奏。401/4xx 仍会额外打 `auth_failed`/`config_error` 提示检查配置。
 - **停机**：Ctrl+C / `systemctl stop` 后先打完 `event=stop`，2 秒内退出。
 - **补跑**：启动首轮最多 20 批，重启后按服务端扫描结果自动补齐，不需要本地游标。
 
@@ -68,9 +68,9 @@ pwsh -File .\scripts\start-guardian.ps1 -Once -JavaHome $env:JAVA_HOME
 | 情形 | 分类 | 动作 |
 |---|---|---|
 | 连接拒绝 / 读超时 | `CONNECT` / `TIMEOUT` | 指数退避 |
-| HTTP 5xx / 429 | `HTTP_5XX` | 指数退避，且本轮不再发第二个接口 |
-| HTTP 401/403 | `HTTP_401` | 固定 5 分钟重试，日志 `event=auth_failed` |
-| 其他 4xx | `HTTP_4XX` | 固定 5 分钟重试，日志 `event=config_error` |
+| HTTP 5xx / 429 | `HTTP_5XX` | 指数退避（另一个接口照常调用） |
+| HTTP 401/403 | `HTTP_401` | 指数退避，日志 `event=auth_failed` 提示检查令牌 |
+| 其他 4xx | `HTTP_4XX` | 指数退避，日志 `event=config_error` |
 | 200 但 `code != OK` | `BUSINESS` | 按失败计数，下一轮重试 |
 | 响应缺字段/非 JSON | `PARSE` | 按失败计数，下一批继续 |
 

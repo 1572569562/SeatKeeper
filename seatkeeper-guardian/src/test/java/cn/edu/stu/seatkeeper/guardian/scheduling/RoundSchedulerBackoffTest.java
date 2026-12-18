@@ -29,7 +29,7 @@ class RoundSchedulerBackoffTest {
     private static RoundScheduler scheduler() {
         GuardianConfig config = GuardianConfig.load(Map.of("INTERNAL_TOKEN", "0123456789abcdef"), List.of());
         return new RoundScheduler(config, first -> {
-        }, () -> 30_000L, new Backoff(30_000, 300_000, fixed(0.5)), 300_000L);
+        }, () -> 30_000L, new Backoff(30_000, 300_000, fixed(0.5)));
     }
 
     @Test
@@ -49,18 +49,18 @@ class RoundSchedulerBackoffTest {
     }
 
     @Test
-    @DisplayName("401 固定 5 分钟，不做指数退避")
+    @DisplayName("401 同样走退避，进程不退出")
     void unauthorizedUsesFixedDelay() {
         RoundScheduler scheduler = scheduler();
-        assertEquals(300_000, scheduler.delayAfterFailure(
+        assertEquals(30_000, scheduler.delayAfterFailure(
                 new InternalApiException(Reason.HTTP_401, 403, "forbidden", null)));
     }
 
     @Test
-    @DisplayName("400 同样固定 5 分钟")
+    @DisplayName("400 同样走退避")
     void badRequestUsesFixedDelay() {
         RoundScheduler scheduler = scheduler();
-        assertEquals(300_000, scheduler.delayAfterFailure(
+        assertEquals(30_000, scheduler.delayAfterFailure(
                 new InternalApiException(Reason.HTTP_4XX, 400, "bad", null)));
     }
 

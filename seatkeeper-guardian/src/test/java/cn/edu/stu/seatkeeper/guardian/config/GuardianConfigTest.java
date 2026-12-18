@@ -24,8 +24,8 @@ class GuardianConfigTest {
         assertEquals(100, config.batchLimit());
         assertEquals(5, config.maxRounds());
         assertEquals(20, config.catchupRounds());
-        assertEquals(2000, config.connectTimeoutMs());
-        assertEquals(10000, config.readTimeoutMs());
+        assertEquals(5000, config.connectTimeoutMs());
+        assertEquals(30000, config.readTimeoutMs());
         assertNull(config.logFile());
         assertEquals("http://127.0.0.1:8080/api/v1/internal/reservations/expire-batch",
                 config.url(GuardianConfig.PATH_EXPIRE));
@@ -53,6 +53,17 @@ class GuardianConfigTest {
         assertEquals(500, config.connectTimeoutMs());
         assertEquals(3000, config.readTimeoutMs());
         assertEquals("logs/guardian.log", config.logFile());
+    }
+
+    @Test
+    @DisplayName("兼容外部工作单的 SERVICE_BASE_URL 变量")
+    void supportsServiceBaseUrlAlias() {
+        GuardianConfig config = GuardianConfig.load(Map.of("SERVICE_BASE_URL", "http://10.0.0.9:8080/"), List.of());
+        assertEquals("http://10.0.0.9:8080", config.serviceBaseUrl());
+        GuardianConfig preferred = GuardianConfig.load(Map.of(
+                "SERVICE_BASE_URL", "http://10.0.0.9:8080",
+                "GUARDIAN_SERVICE_BASE_URL", "http://10.0.0.8:8080"), List.of());
+        assertEquals("http://10.0.0.8:8080", preferred.serviceBaseUrl());
     }
 
     @Test
