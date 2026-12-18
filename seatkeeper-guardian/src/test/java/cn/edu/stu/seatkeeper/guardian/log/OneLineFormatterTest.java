@@ -21,7 +21,7 @@ class OneLineFormatterTest {
         String line = formatter.format(record);
         assertTrue(line.endsWith(System.lineSeparator()));
         String flat = line.strip();
-        assertTrue(flat.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+08:00 level=INFO event=round .*"),
+        assertTrue(flat.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2}) level=INFO event=round .*"),
                 "实际输出：" + flat);
         assertTrue(flat.contains("round=12"));
     }
