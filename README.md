@@ -2,7 +2,7 @@
 
 本工程实现团队执行手册中“成员4：数据与平台”的W1—W8工作，提供可供成员3接入的数据库和持久化组件。已经完成的代码、验证情况和后续团队联调分别记录如下。团队仓库为 [1572569562/SeatKeeper](https://github.com/1572569562/SeatKeeper)，成员4工作分支为 `feature/member4-data-platform`。
 
-当前工程按照个人规范整理Java分层，团队手册规定的模块现有 common、service、gateway 三个。独立复用模板保留在本地同级目录，不包含在本次团队仓库提交中；模板与正式工程使用不同数据库，不能混用Flyway历史。
+当前工程按照个人规范整理Java分层，当前 Maven 模块包括 common、service、gateway、admin 和 client。独立复用模板保留在本地同级目录，不包含在本次团队仓库提交中；模板与正式工程使用不同数据库，不能混用Flyway历史。
 
 为独立验证数据组件，本工程随附启动骨架、基础响应与异常处理、健康接口。这些基础件供成员3整合；正式架构决策、统一接口协议和错误码由成员3统一。成员4的交接重点是DDL、Mapper、持久化组件、数据一致性测试和运维脚本。
 
@@ -64,7 +64,7 @@ seatkeeper/
 │  ├─ src/main/java/cn/edu/stu/seatkeeper/gateway/  GatewayApplication、GatewayController
 │  ├─ src/main/resources/application.yml  端口8082，Actuator health/info
 │  └─ start-gateway.bat           构建并启动，Windows下双击可用
-├─ seatkeeper-client/             成员1：学生端 JavaFX（Mock/REST 可切换）
+├─ seatkeeper-client/             成员 1、2 共同维护的学生端 JavaFX（Mock / REST / WebSocket）
 │  ├─ src/main/java/com/seatkeeper/client/  App、service、ui
 │  └─ src/main/resources/          client.properties、app.css
 ├─ deploy/compose.mysql.yml        MySQL8.0，仅绑定本机
@@ -73,11 +73,15 @@ seatkeeper/
 └─ .env.example                   配置样例，不包含真实密码
 ```
 
-当前已实现common、service、gateway三个模块。JavaFX、守护节点、完整登录/JWT及预约公共接口由对应成员实现。service健康接口为 `GET /api/v1/health`，Actuator为 `GET /actuator/health`；gateway健康检查为 `GET /actuator/health`、存活探针为 `GET /api/v1/gateway/ping`；没有匿名数据写入API。
+service健康接口为 `GET /api/v1/health`，Actuator为 `GET /actuator/health`；gateway健康检查为 `GET /actuator/health`、存活探针为 `GET /api/v1/gateway/ping`；没有匿名数据写入API。
+
+### 学生端（seatkeeper-client，成员 1、2）
+
+从[学生端快速开始](seatkeeper-client/README.md)运行模拟模式或连接真实服务。四机部署和启动参数见[安装与卸载说明](docs/学生端安装与卸载.md)，本地测试范围与结果见[成员 2 验证记录](docs/成员2验证记录.md)。
 
 ### 通知网关模块（seatkeeper-gateway，成员6）
 
-独立进程、固定端口8082，部署在D机，与service分开启动。W1只提供模块骨架、健康检查和存活探针，尚未连接数据库；会话游标、通知轮询与WebSocket按团队周计划在后续周次加入。
+通知网关在 D 机独立启动，默认端口 8082，支持通知轮询、WebSocket 推送和按游标补拉。
 
 ```cmd
 mvn -q -DskipTests -pl seatkeeper-gateway -am package
@@ -85,7 +89,7 @@ seatkeeper-gateway\start-gateway.bat
 curl http://localhost:8082/api/v1/gateway/ping
 ```
 
-数据侧只读 `notification` 表，不写任何业务表。由于MySQL仅监听A机本机，网关在D机时的跨机接入方式需与成员3确认（见下文四机部署说明）。模块细节见 [网关模块说明](seatkeeper-gateway/README.md)。
+网关通过预约服务的内部接口读取通知，无需直连 MySQL。模块细节见 [网关模块说明](seatkeeper-gateway/README.md)。
 
 分层和命名参照 [java-springboot-backend-standards](https://github.com/beemines/java-springboot-backend-standards)：Controller → Service接口 → ServiceImpl → Mapper；DTO接收参数、PO对应数据库、VO对外返回。Result/ResultUtil位于common模块，响应字段保持 `code/message/data`，成功码为 `OK`。
 
@@ -127,7 +131,7 @@ java -jar seatkeeper-service/target/seatkeeper-service-1.0.0-SNAPSHOT.jar --spri
 
 访问 `http://127.0.0.1:8080/api/v1/health` 应返回code=OK、database=UP。启动日志中应出现HikariPool启动和Flyway验证/迁移记录。demo用户password_hash为明确禁用登录的标记，不提供可登录账号；认证由成员3接入。
 
-四机部署时，预约服务需要绑定机器A的内网地址（SERVER_ADDRESS），并由团队配置内网访问；MySQL仍保持仅本机可访问。通知网关在另一台机器而数据库仅监听本机，因此需要与成员3、6确认内部只读通知接口的接入方式。不要通过共享数据库写账号解决跨机通信问题。
+四机部署时，预约服务需要绑定机器A的内网地址（SERVER_ADDRESS），并由团队配置内网访问；MySQL仍保持仅本机可访问。在 D 机将 `GATEWAY_SERVICE_BASE_URL` 指向 A 机预约服务，两端配置相同的 `INTERNAL_TOKEN`。学生端只需要预约服务和网关的地址。
 
 ## 数据一致性约定
 
