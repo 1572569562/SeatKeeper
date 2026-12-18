@@ -29,7 +29,7 @@ ws://<D机地址>:8082/ws/notifications?userId=10001&clientId=client-abc&afterId
 | `afterId < 0` 或非数字 | 400 |
 | `clientId` 长度 > 64 | 400 |
 
-同一个 `userId` 下最多 3 个会话（`gateway.session.max-per-user`，默认 3）。第 4 个连接会挤掉最久没活动的那个（被挤掉的收到 4409）。
+默认每个 `userId` 最多 4 个会话。新建第 5 个会话时，网关移除最久未活跃的会话。被移除的 WebSocket 连接收到 4409。
 
 ---
 
@@ -137,7 +137,7 @@ ws://<D机地址>:8082/ws/notifications?userId=10001&clientId=client-abc&afterId
 | `max-send-failures` | — | 3 | 连续发送失败上限，超过关 4500 |
 | `send-timeout-ms` | — | 3000 | 单帧发送超时 |
 
-会话上限 `gateway.session.max-per-user`（默认 3）对 HTTP 与 WS 一致。
+会话上限 `gateway.session.max-per-user`（默认 4）对 HTTP 与 WS 一致。
 
 ---
 
