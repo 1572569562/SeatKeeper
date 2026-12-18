@@ -73,7 +73,8 @@ public final class LocalNotificationCursorStore {
         }
     }
 
-    public Path fileFor(String studentNo) {        return dir.resolve("notification-cursor-" + sanitize(studentNo) + ".txt");
+    public Path fileFor(String studentNo) {
+        return dir.resolve("notification-cursor-" + sanitize(studentNo) + ".txt");
     }
 
     private static String sanitize(String studentNo) {

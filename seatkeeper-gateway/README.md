@@ -126,7 +126,7 @@ W4/W5 的客户端每 2 秒问一次“有新通知吗”；W6 换成**有就推
 `ws://<D机>:8082/ws/notifications`，建连先补发离线积压，之后新通知直接推下去。
 
 - 握手参数 `userId`、`clientId`、可选 `afterId`；帧类型 `ready / notifications / ping / pong / ack / error`。
-- 与 HTTP 轮询共用会话存储：`gateway.session.max-per-user`（默认 3）、WS 会话空闲 TTL 90 秒。
+- 与 HTTP 轮询共用会话存储：`gateway.session.max-per-user`（默认 4）、WS 会话空闲 TTL 90 秒。
 - 心跳 `heartbeat-ms`（30s）/ 判死 `dead-ms`（90s），超时发 4408 并回收会话；同 clientId 顶号 4409。
 - 断线补发：重连带 `afterId`，小于服务端游标就回退重发，**at-least-once**，客户端按 id 去重。
 - 协议细节：[docs/网关WebSocket协议.md](../docs/网关WebSocket协议.md)。

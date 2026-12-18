@@ -9,8 +9,13 @@ import com.seatkeeper.client.ui.LoginView;
 import com.seatkeeper.client.ui.MainView;
 import com.seatkeeper.client.ui.UiKit;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
 import javafx.stage.Stage;
+import javafx.stage.Window;
+
+import java.util.List;
 
 /**
  * 学生端启动入口。
@@ -22,14 +27,35 @@ public class SeatKeeperApp extends Application {
     private Stage stage;
     private ApiClient api;
     private MainView mainView;
+    private UserSession current;
+    private String gateway;
 
     @Override
     public void start(Stage stage) {
         this.stage = stage;
-        AppConfig config = AppConfig.load();
-        this.api = config.isRestMode()
-                ? new RestApiClient(config.getApiBaseUrl(), config.getGatewayBaseUrl(), config.isGatewayEnabled())
-                : new MockApiClient();
+        AppConfig config;
+        try {
+            config = AppConfig.load(getParameters().getRaw());
+        } catch (IllegalArgumentException invalid) {
+            Alert alert = new Alert(Alert.AlertType.ERROR, invalid.getMessage());
+            alert.setHeaderText("学生端配置错误");
+            alert.showAndWait();
+            Platform.exit();
+            return;
+        }
+        gateway = config.isGatewayEnabled() ? config.getGatewayBaseUrl() : "";
+        if (config.isRestMode()) {
+            RestApiClient rest = new RestApiClient(config.getApiBaseUrl(), gateway, config.isGatewayEnabled());
+            rest.onSessionExpired(session -> Platform.runLater(() -> {
+                if (current == session) {
+                    showLogin();
+                    UiKit.toast((LoginView) stage.getScene().getRoot(), "登录已失效，请重新登录", true);
+                }
+            }));
+            api = rest;
+        } else {
+            api = new MockApiClient();
+        }
 
         stage.setTitle("SeatKeeper 学生端");
         stage.setMinWidth(800);
@@ -38,10 +64,24 @@ public class SeatKeeperApp extends Application {
         stage.show();
     }
 
-    private void showLogin() {
+    @Override
+    public void stop() {
+        endSession();
+    }
+
+    private void endSession() {
         if (mainView != null) {
             mainView.dispose();
             mainView = null;
+            api.logout(current.token());
+            current = null;
+        }
+    }
+
+    private void showLogin() {
+        endSession();
+        for (Window window : List.copyOf(Window.getWindows())) {
+            if (window instanceof Stage child && child.getOwner() == stage) child.hide();
         }
         LoginView loginView = new LoginView(api, this::showMain);
         double width = fitWidth(960);
@@ -55,7 +95,8 @@ public class SeatKeeperApp extends Application {
     }
 
     private void showMain(UserSession session) {
-        mainView = new MainView(api, session, this::showLogin);
+        current = session;
+        mainView = new MainView(api, session, gateway, this::showLogin);
         double width = fitWidth(1280);
         double height = fitHeight(820);
         Scene scene = new Scene(mainView, width, height);

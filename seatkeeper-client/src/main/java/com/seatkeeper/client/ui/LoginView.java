@@ -49,6 +49,8 @@ public class LoginView extends StackPane {
         Label hint = new Label("演示账号：20230101 / 123456（张同学）\n20230102 / 123456（李同学）· 20230103 / 123456（王同学）");
         hint.getStyleClass().add("hint-text");
         hint.setWrapText(true);
+        hint.setVisible("mock".equals(api.mode()));
+        hint.setManaged(hint.isVisible());
 
         Label mode = new Label("数据源：" + ("rest".equals(api.mode()) ? "真实服务端" : "本地模拟数据"));
         mode.getStyleClass().add("hint-text");

@@ -1,15 +1,16 @@
 package com.seatkeeper.client.ui;
 
-import com.seatkeeper.client.model.NotificationItem;
 import com.seatkeeper.client.model.Reservation;
 import com.seatkeeper.client.model.Room;
 import com.seatkeeper.client.model.Seat;
 import com.seatkeeper.client.model.Slot;
 import com.seatkeeper.client.model.UserSession;
 import com.seatkeeper.client.service.ApiClient;
+import com.seatkeeper.client.service.NotificationFeed;
 import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Alert;
@@ -31,7 +32,6 @@ import javafx.scene.layout.VBox;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,6 +53,16 @@ public class MainView extends StackPane {
     private final ComboBox<Slot> slotBox = new ComboBox<>();
     private final Label roomTitle = new Label("请选择房间");
     private final Label connLabel = new Label("正在连接…");
+    private final Label notificationStatus = new Label();
+    private final Label slotLabel = new Label("时段");
+    private final HBox floors = new HBox(8);
+    private final NotificationFeed feed;
+    private final SeatMapState seatMap = new SeatMapState();
+    private SeatMapState.Key displayedKey;
+    private List<Seat> displayed;
+    private LocalDate slotDate;
+    private boolean loadingCatalog;
+    private boolean disposed;
     private final Label clockLabel = new Label();
     private final Label creditLabel = new Label();
     private final Button notifyButton = new Button("通知");
@@ -62,14 +72,13 @@ public class MainView extends StackPane {
     private List<Room> rooms = new ArrayList<>();
     private Room currentRoom;
     private String currentFloor = "1F";
-    private int unreadCount = 0;
-    private boolean firstUnreadFetch = true;
-    private boolean seatsLoading = false;
 
-    public MainView(ApiClient api, UserSession session, Runnable onLogout) {
+    public MainView(ApiClient api, UserSession session, String gateway, Runnable onLogout) {
         this.api = api;
         this.session = session;
         this.onLogout = onLogout;
+        feed = new NotificationFeed(api, session, gateway, Platform::runLater, this::onNotifications,
+                error -> notificationStatus.setText("通知连接中断，正在重试…"));
         this.reservationsPane = new MyReservationsPane(api, session.token(), this::afterReservationChanged);
 
         getStyleClass().add("main-root");
@@ -88,14 +97,18 @@ public class MainView extends StackPane {
         ticker.setCycleCount(Animation.INDEFINITE);
         ticker.play();
 
-        loadRooms();
-        refreshUnread();
+        loadCatalog();
+        feed.start();
+        reservationsPane.refresh();
         refreshCredit();
         updateClock();
     }
 
     public void dispose() {
+        disposed = true;
         ticker.stop();
+        feed.close();
+        seatMap.invalidate();
         reservationsPane.dispose();
     }
 
@@ -129,26 +142,6 @@ public class MainView extends StackPane {
         Label floorTitle = new Label("楼层");
         floorTitle.getStyleClass().add("section-title");
 
-        HBox floors = new HBox(8);
-        ToggleGroup group = new ToggleGroup();
-        List<ToggleButton> buttons = new ArrayList<>();
-        for (String floor : List.of("1F", "2F", "3F")) {
-            ToggleButton button = new ToggleButton(floor);
-            button.setToggleGroup(group);
-            button.getStyleClass().add("floor-btn");
-            button.setOnAction(event -> {
-                if (!button.isSelected()) {
-                    button.setSelected(true);
-                    return;
-                }
-                currentFloor = floor;
-                renderRooms();
-            });
-            buttons.add(button);
-            floors.getChildren().add(button);
-        }
-        buttons.get(0).setSelected(true);
-
         Label roomTitleLabel = new Label("房间");
         roomTitleLabel.getStyleClass().add("section-title");
 
@@ -161,14 +154,35 @@ public class MainView extends StackPane {
         return sidebar;
     }
 
+    private void renderFloors() {
+        floors.getChildren().clear();
+        ToggleGroup group = new ToggleGroup();
+        List<String> names = rooms.stream().map(Room::floor).distinct().toList();
+        if (!names.isEmpty() && !names.contains(currentFloor)) currentFloor = names.get(0);
+        for (String floor : names) {
+            ToggleButton button = new ToggleButton(floor);
+            button.setToggleGroup(group);
+            button.setSelected(floor.equals(currentFloor));
+            button.getStyleClass().add("floor-btn");
+            button.setOnAction(event -> {
+                button.setSelected(true);
+                currentFloor = floor;
+                renderRooms();
+            });
+            floors.getChildren().add(button);
+        }
+    }
+
     private Region buildCenter() {
         roomTitle.getStyleClass().add("room-title");
 
-        Label slotLabel = new Label("时段");
         slotLabel.getStyleClass().add("field-label");
         Button refresh = new Button("刷新");
         refresh.getStyleClass().add("ghost-btn");
-        refresh.setOnAction(event -> refreshSeats());
+        refresh.setOnAction(event -> {
+            if (currentRoom == null || slotBox.getValue() == null) loadCatalog();
+            else refreshSeats();
+        });
 
         HBox toolbar = new HBox(10, roomTitle, UiKit.spacer(), slotLabel, slotBox, refresh);
         toolbar.getStyleClass().add("toolbar");
@@ -223,67 +237,56 @@ public class MainView extends StackPane {
         Label mode = new Label(api.mode().equals("rest") ? "REST · 真实服务" : "MOCK · 本地模拟");
         mode.getStyleClass().add("chip-muted");
 
-        HBox bar = new HBox(12, connLabel, UiKit.spacer(), clockLabel, mode);
+        notificationStatus.getStyleClass().add("status-text");
+        HBox bar = new HBox(12, connLabel, notificationStatus, UiKit.spacer(), clockLabel, mode);
         bar.getStyleClass().add("status-bar");
         bar.setAlignment(Pos.CENTER_LEFT);
         return bar;
     }
 
-    private Slot defaultSlot(List<Slot> slots) {
-        LocalTime now = LocalTime.now(ZONE);
-        // 当天所有时段都结束后，默认选中明天第一个时段，避免打开就是已过期时段
-        return slots.stream()
-                .filter(slot -> slot.end().isAfter(now))
-                .findFirst()
-                .orElse(slots.get(0));
-    }
+    private record Catalog(List<Room> rooms, SeatMapState.Schedule schedule) {}
 
-    /** 座位图对应的日期：当天还有可用时段就用今天，否则用明天 */
-    private LocalDate slotDate() {
-        LocalTime now = LocalTime.now(ZONE);
-        boolean hasUpcoming = Slot.fixed().stream().anyMatch(slot -> slot.end().isAfter(now));
-        return hasUpcoming ? LocalDate.now(ZONE) : LocalDate.now(ZONE).plusDays(1);
-    }
-
-    private void loadRooms() {
-        UiKit.async(api::listRooms, list -> {
-            rooms = list;
-            renderRooms();
-            loadSlots();
-        }, error -> {
-            setConnected(false);
-            UiKit.toast(this, UiKit.errorText(error), true);
-        });
-    }
-
-    /** 时段以服务端 /api/v1/slots 为准，不在客户端写死 */
-    private void loadSlots() {
-        LocalDate date = slotDate();
-        UiKit.async(() -> api.listSlots(date), slots -> {
-            if (slots.isEmpty()) {
-                return;
-            }
-            Slot previous = slotBox.getValue();
-            slotBox.getItems().setAll(slots);
-            Slot target = previous == null ? defaultSlot(slots) : matchSlot(slots, previous);
-            slotBox.setValue(target);
-            refreshSeats();
-        }, error -> setConnected(false));
-    }
-
-    private Slot matchSlot(List<Slot> slots, Slot previous) {
-        for (Slot slot : slots) {
-            if (slot.start().equals(previous.start())) {
-                return slot;
-            }
-        }
-        return defaultSlot(slots);
+    private void loadCatalog() {
+        if (disposed || loadingCatalog) return;
+        loadingCatalog = true;
+        seatMap.invalidate();
+        seatGrid.setDisable(true);
+        UiKit.async(() -> new Catalog(api.listRooms(session.token()),
+                SeatMapState.schedule(LocalDateTime.now(ZONE), date -> api.listSlots(session.token(), date))),
+                catalog -> {
+                    if (disposed) return;
+                    Slot previous = slotBox.getValue();
+                    LocalDate previousDate = slotDate;
+                    rooms = catalog.rooms();
+                    slotDate = catalog.schedule().date();
+                    slotLabel.setText(slotDate.getMonthValue() + "月" + slotDate.getDayOfMonth() + "日");
+                    slotBox.getItems().setAll(catalog.schedule().slots());
+                    if (previous != null && slotDate.equals(previousDate) && slotBox.getItems().contains(previous)) {
+                        slotBox.setValue(previous);
+                    } else {
+                        slotBox.getSelectionModel().selectFirst();
+                    }
+                    loadingCatalog = false;
+                    renderFloors();
+                    renderRooms();
+                    if (rooms.isEmpty() || slotBox.getValue() == null) {
+                        showSeatMessage(rooms.isEmpty() ? "暂无房间" : "今明两天暂无可预约时段");
+                    }
+                    setConnected(true);
+                }, error -> {
+                    loadingCatalog = false;
+                    if (disposed) return;
+                    setConnected(false);
+                    UiKit.toast(this, UiKit.errorText(error), true);
+                });
     }
 
     private void renderRooms() {
         roomListBox.getChildren().clear();
         List<Room> filtered = rooms.stream().filter(room -> room.floor().equals(currentFloor)).toList();
         if (filtered.isEmpty()) {
+            currentRoom = null;
+            roomTitle.setText("暂无房间");
             Label empty = new Label("该楼层暂无房间");
             empty.getStyleClass().add("empty-text");
             roomListBox.getChildren().add(empty);
@@ -325,24 +328,47 @@ public class MainView extends StackPane {
     }
 
     private void refreshSeats() {
-        if (currentRoom == null || seatsLoading || slotBox.getValue() == null) {
+        Slot slot = slotBox.getValue();
+        if (disposed || loadingCatalog || currentRoom == null || slot == null) return;
+        LocalDateTime start = slotDate.atTime(slot.start());
+        if (!start.isAfter(LocalDateTime.now(ZONE))) {
+            seatMap.invalidate();
+            seatGrid.setDisable(true);
+            loadCatalog();
             return;
         }
-        seatsLoading = true;
-        Room room = currentRoom;
-        LocalDateTime start = LocalDateTime.of(slotDate(), slotBox.getValue().start());
-        UiKit.async(() -> api.listSeats(room.id(), start), seats -> {
-            seatsLoading = false;
+        var request = seatMap.begin(currentRoom.id(), start);
+        if (request == null) return;
+        if (!request.key().equals(displayedKey)) seatGrid.setDisable(true);
+        if (request.cached() != null) {
+            renderSeats(request.cached());
+        } else if (displayed == null || !request.key().equals(displayedKey)) {
+            showSeatMessage("正在加载座位…");
+        }
+        displayedKey = request.key();
+        UiKit.async(() -> api.listSeats(session.token(), request.key().room(), start), seats -> {
+            if (disposed || !seatMap.complete(request, seats)) return;
             setConnected(true);
-            renderSeats(room, seats);
+            seatGrid.setDisable(false);
+            renderSeats(seats);
         }, error -> {
-            seatsLoading = false;
+            if (disposed || !seatMap.finish(request)) return;
             setConnected(false);
+            if (displayed == null) showSeatMessage("暂时无法加载座位，请刷新重试");
+            seatGrid.setDisable(true);
             UiKit.toast(this, UiKit.errorText(error), true);
         });
     }
 
-    private void renderSeats(Room room, List<Seat> seats) {
+    private void showSeatMessage(String message) {
+        displayed = null;
+        seatGrid.getChildren().clear();
+        seatGrid.add(new Label(message), 0, 0);
+    }
+
+    private void renderSeats(List<Seat> seats) {
+        if (seats.equals(displayed)) return;
+        displayed = seats;
         seatGrid.getChildren().clear();
         seatGrid.getColumnConstraints().clear();
         seatGrid.getRowConstraints().clear();
@@ -372,12 +398,16 @@ public class MainView extends StackPane {
 
     private void handleSeatClick(Seat seat) {
         Slot slot = slotBox.getValue();
-        if (currentRoom == null || slot == null) {
+        if (disposed || currentRoom == null || slot == null) {
+            return;
+        }
+        if (!slotDate.atTime(slot.start()).isAfter(LocalDateTime.now(ZONE))) {
+            refreshSeats();
             return;
         }
         switch (seat.status()) {
             case AVAILABLE -> ReservationDialog.show(getScene().getWindow(), api, session.token(),
-                    currentRoom, seat, slotDate(), slot, this::afterReserved);
+                    currentRoom, seat, slotDate, slot, this::afterReserved);
             case RESERVED -> UiKit.toast(this, "该座位已被预约", true);
             case IN_USE -> UiKit.toast(this, "该座位正在使用中", true);
             case DISABLED -> UiKit.toast(this, "该座位已停用", true);
@@ -385,14 +415,18 @@ public class MainView extends StackPane {
     }
 
     private void afterReserved(Reservation reservation) {
+        if (disposed) return;
         UiKit.toast(this, "预约成功：" + reservation.getSeatNo()
                 + "，请在 " + UiKit.hm(reservation.getCheckInDeadline()) + " 前签到", false);
         afterReservationChanged();
     }
 
     private void afterReservationChanged() {
+        if (disposed) return;
+        seatMap.invalidate();
+        seatGrid.setDisable(true);
         refreshSeats();
-        refreshUnread();
+        reservationsPane.refresh();
         refreshCredit();
     }
 
@@ -404,7 +438,12 @@ public class MainView extends StackPane {
             // mock 维护失败不影响界面
         }
         reservationsPane.refresh();
-        refreshUnread();
+        if (currentRoom == null || slotBox.getValue() == null
+                || !slotDate.atTime(slotBox.getItems().get(0).start()).isAfter(LocalDateTime.now(ZONE))) {
+            loadCatalog();
+        } else {
+            refreshSeats();
+        }
         refreshCredit();
     }
 
@@ -412,49 +451,19 @@ public class MainView extends StackPane {
         clockLabel.setText(LocalDateTime.now(ZONE).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")));
     }
 
-    private void refreshUnread() {
-        UiKit.async(() -> {
-            String token = session.token();
-            long cursor = api.notificationCursor(token);
-            List<NotificationItem> history = api.notificationHistory(token);
-            long maxKnown = 0;
-            for (NotificationItem item : history) {
-                maxKnown = Math.max(maxKnown, item.getId());
-            }
-            boolean stale = cursor > maxKnown;
-            if (stale) {
-                // 服务端执行过 reset-demo，通知 id 从头开始，旧游标会永远"超前"
-                api.resetNotificationCursor(token);
-                cursor = 0;
-            }
-            List<NotificationItem> fresh = stale ? history : api.notifications(token, cursor);
-            long confirmed = cursor;
-            for (NotificationItem item : fresh) {
-                confirmed = Math.max(confirmed, item.getId());
-            }
-            if (confirmed > cursor) {
-                api.confirmNotificationCursor(token, confirmed);
-            }
-            int unread = (int) history.stream().filter(item -> !item.isRead()).count();
-            return new UnreadSnapshot(unread, fresh.size());
-        }, snapshot -> {
-            int unread = snapshot.unread();
-            if (snapshot.fresh() > 0) {
-                UiKit.toast(this, firstUnreadFetch ? "补拉到 " + snapshot.fresh() + " 条离线通知"
-                        : "收到 " + snapshot.fresh() + " 条新通知", false);
-            }
-            firstUnreadFetch = false;
-            unreadCount = unread;
-            notifyButton.setText(unread > 0 ? "通知 · " + unread : "通知");
-            notifyButton.getStyleClass().remove("notify-active");
-            if (unread > 0) {
-                notifyButton.getStyleClass().add("notify-active");
-            }
-            setConnected(true);
-        }, error -> setConnected(false));
+    private void onNotifications(NotificationFeed.Update update) {
+        notificationStatus.setText(update.status());
+        int count = update.fresh().size();
+        if (count > 0) {
+            String text = update.initial() ? "补拉到 " + count + " 条离线通知"
+                    : count == 1 ? update.fresh().get(0).getContent() : "收到 " + count + " 条新通知";
+            UiKit.toast(this, text, false);
+        }
+        notifyButton.setText(update.unread() > 0 ? "通知 · " + update.unread() : "通知");
+        notifyButton.getStyleClass().remove("notify-active");
+        if (update.unread() > 0) notifyButton.getStyleClass().add("notify-active");
     }
-    private record UnreadSnapshot(int unread, int fresh) {
-    }
+
     private void refreshCredit() {
         UiKit.async(() -> api.me(session.token()), user -> {
             creditLabel.setText("信用 " + user.credit());
@@ -477,19 +486,16 @@ public class MainView extends StackPane {
     }
 
     private void openNotifications() {
-        NotificationDrawer.show(getScene().getWindow(), api, session.token(), () -> {
-            refreshUnread();
-            setConnected(true);
-        });
+        NotificationDrawer.show(getScene().getWindow(), api, session.token(), feed::refresh);
     }
 
     private void confirmLogout() {
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION, "确定退出登录吗？", ButtonType.OK, ButtonType.CANCEL);
+        alert.initOwner(getScene().getWindow());
         alert.setHeaderText(null);
         alert.setTitle("退出登录");
         alert.showAndWait().ifPresent(type -> {
-            if (type == ButtonType.OK) {
-                dispose();
+            if (!disposed && type == ButtonType.OK) {
                 onLogout.run();
             }
         });

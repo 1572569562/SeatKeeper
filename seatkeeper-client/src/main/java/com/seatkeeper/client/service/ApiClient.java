@@ -22,13 +22,17 @@ public interface ApiClient {
 
     UserSession login(String studentNo, String password);
 
-    List<Room> listRooms();
+    /** 释放本次登录的内存状态，持久化的通知游标留给下次登录。 */
+    default void logout(String token) {
+    }
 
-    /** 指定房间下每个座位的状态（契约 /api/v1/seats 不含时段维度） */
-    List<Seat> listSeats(String roomId, LocalDateTime slotStart);
+    List<Room> listRooms(String token);
+
+    /** 指定房间下每个座位的状态（按 slotStart 查询占用） */
+    List<Seat> listSeats(String token, String roomId, LocalDateTime slotStart);
 
     /** 指定日期的固定时段，契约 GET /api/v1/slots?date= */
-    List<Slot> listSlots(LocalDate date);
+    List<Slot> listSlots(String token, LocalDate date);
 
     /**
      * 预约座位。

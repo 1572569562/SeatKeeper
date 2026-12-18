@@ -272,7 +272,15 @@ class DataIntegrityIT {
     @Test
     void notificationSendWaitsForEarlierUserTransactionBeforeAllocatingNextCursor() throws Exception {
         var pool = Executors.newFixedThreadPool(2);
-        CountDownLatch reservationsReady = new CountDownLatch(2);
+        CountDownLatch sharedLocksReady = new CountDownLatch(2);
+        // 模拟两个外层事务持有的预约外键共享锁。直接锁定同一用户，避免重复跑测试时
+        // 预约唯一索引上的间隙锁阻塞第二次插入，让双方在发送通知前就相互等待。
+        Runnable lockUser = () -> {
+            assertThat(jdbc.queryForObject("SELECT id FROM app_user WHERE id = 1 FOR SHARE", Long.class))
+                    .isEqualTo(1L);
+            sharedLocksReady.countDown();
+            await(sharedLocksReady);
+        };
         CountDownLatch firstSent = new CountDownLatch(1);
         CountDownLatch allowFirstCommit = new CountDownLatch(1);
         CountDownLatch allowSecondSend = new CountDownLatch(1);
@@ -280,19 +288,14 @@ class DataIntegrityIT {
         CountDownLatch secondReturned = new CountDownLatch(1);
         try {
             var first = pool.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-                // 两个外层事务先取得预约外键的用户共享锁，禁止用用户排他锁实现发送串行化。
-                reservations.create(1L, 1L, START, START.plusMinutes(15));
-                reservationsReady.countDown();
-                await(reservationsReady);
+                lockUser.run();
                 NotificationPO notification = notifications.send(1L, "RESERVATION", "先插入后提交");
                 firstSent.countDown();
                 await(allowFirstCommit);
                 return notification;
             }));
             var second = pool.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
-                reservations.create(1L, 2L, START.plusHours(2), START.plusHours(2).plusMinutes(15));
-                reservationsReady.countDown();
-                await(reservationsReady);
+                lockUser.run();
                 await(allowSecondSend);
                 secondEnteringSend.countDown();
                 NotificationPO notification = notifications.send(1L, "RESERVATION", "同用户后发送");
