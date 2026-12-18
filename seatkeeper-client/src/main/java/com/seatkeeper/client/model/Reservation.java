@@ -4,7 +4,7 @@ import java.time.LocalDateTime;
 
 /**
  * 预约。状态流转：RESERVED → CHECKED_IN → COMPLETED，
- * RESERVED/CHECKED_IN → CANCELLED，RESERVED 超时未签到 → EXPIRED。
+ * RESERVED → CANCELLED，RESERVED 超时未签到 → EXPIRED。
  */
 public class Reservation {
 

@@ -114,12 +114,12 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public String mode() {
+    public synchronized String mode() {
         return "mock";
     }
 
     @Override
-    public UserSession login(String studentNo, String password) {
+    public synchronized UserSession login(String studentNo, String password) {
         Account account = accounts.get(studentNo);
         if (account == null || !account.password().equals(password)) {
             throw new ApiException("UNAUTHORIZED", "学号或密码错误");
@@ -130,12 +130,19 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public List<Room> listRooms() {
+    public synchronized void logout(String token) {
+        sessions.remove(token);
+    }
+
+    @Override
+    public synchronized List<Room> listRooms(String token) {
+        requireStudent(token);
         return new ArrayList<>(rooms);
     }
 
     @Override
-    public List<Seat> listSeats(String roomId, LocalDateTime slotStart) {
+    public synchronized List<Seat> listSeats(String token, String roomId, LocalDateTime slotStart) {
+        requireStudent(token);
         Room room = roomById(roomId);
         LocalDateTime start = normalize(slotStart);
         List<Seat> seats = new ArrayList<>();
@@ -160,11 +167,17 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public Reservation reserve(String token, long seatId, LocalDateTime slotStart, String idempotencyKey) {
+    public synchronized Reservation reserve(String token, long seatId, LocalDateTime slotStart, String idempotencyKey) {
         String studentNo = requireStudent(token);
+        if (idempotencyKey != null) {
+            idempotencyKey = studentNo + "/" + idempotencyKey;
+        }
         if (idempotencyKey != null && idempotencyKeys.containsKey(idempotencyKey)) {
             Reservation existing = reservations.get(idempotencyKeys.get(idempotencyKey));
             if (existing != null) {
+                if (existing.getSeatId() != seatId || !existing.getSlotStart().equals(normalize(slotStart))) {
+                    throw new ApiException("IDEMPOTENCY_CONFLICT", "同一幂等键对应不同预约");
+                }
                 return existing.copy();
             }
         }
@@ -203,12 +216,13 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public List<Slot> listSlots(LocalDate date) {
+    public synchronized List<Slot> listSlots(String token, LocalDate date) {
+        requireStudent(token);
         return Slot.fixed();
     }
 
     @Override
-    public Reservation.Status checkIn(String token, long reservationId, String seatCode) {
+    public synchronized Reservation.Status checkIn(String token, long reservationId, String seatCode) {
         String studentNo = requireStudent(token);
         Reservation reservation = ownedReservation(studentNo, reservationId);
         if (reservation.getStatus() != Reservation.Status.RESERVED) {
@@ -227,18 +241,19 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public void cancel(String token, long reservationId) {
+    public synchronized void cancel(String token, long reservationId) {
         String studentNo = requireStudent(token);
         Reservation reservation = ownedReservation(studentNo, reservationId);
-        if (!reservation.isActive()) {
-            throw new ApiException("INVALID_STATE", "已过期或已取消");
+        if (reservation.getStatus() == Reservation.Status.CANCELLED) return;
+        if (reservation.getStatus() != Reservation.Status.RESERVED) {
+            throw new ApiException("INVALID_STATE", "仅待签到预约可取消");
         }
         reservation.setStatus(Reservation.Status.CANCELLED);
         notify(studentNo, "CANCEL", "已取消预约：" + reservation.getSeatNo());
     }
 
     @Override
-    public List<Reservation> myReservations(String token) {
+    public synchronized List<Reservation> myReservations(String token) {
         String studentNo = requireStudent(token);
         return reservations.values().stream()
                 .filter(r -> r.getStudentNo().equals(studentNo))
@@ -250,7 +265,7 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public List<NotificationItem> notifications(String token, long afterId) {
+    public synchronized List<NotificationItem> notifications(String token, long afterId) {
         String studentNo = requireStudent(token);
         return inbox.getOrDefault(studentNo, List.of()).stream()
                 .filter(n -> n.getId() > afterId)
@@ -259,7 +274,7 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public void markNotificationsRead(String token) {
+    public synchronized void markNotificationsRead(String token) {
         String studentNo = requireStudent(token);
         for (NotificationItem item : inbox.getOrDefault(studentNo, List.of())) {
             item.markRead();
@@ -267,7 +282,7 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public UserSession me(String token) {
+    public synchronized UserSession me(String token) {
         String studentNo = requireStudent(token);
         Account account = accounts.get(studentNo);
         return new UserSession(token, mockUserId(studentNo), studentNo, account.name(), creditOf(studentNo), "STUDENT");
@@ -279,7 +294,8 @@ public class MockApiClient implements ApiClient {
     }
 
     @Override
-    public void maintenance() {        LocalDateTime now = now();
+    public synchronized void maintenance() {
+        LocalDateTime now = now();
         for (Reservation reservation : reservations.values()) {
             if (reservation.getStatus() == Reservation.Status.RESERVED
                     && now.isAfter(reservation.getCheckInDeadline())) {
@@ -390,9 +406,9 @@ public class MockApiClient implements ApiClient {
     }
 
     /** 调试用：当前时刻各状态座位数，界面上不需要 */
-    public Map<Seat.Status, Long> statusSummary(String roomId, LocalDateTime slotStart) {
+    public synchronized Map<Seat.Status, Long> statusSummary(String token, String roomId, LocalDateTime slotStart) {
         Map<Seat.Status, Long> summary = new EnumMap<>(Seat.Status.class);
-        for (Seat seat : listSeats(roomId, slotStart)) {
+        for (Seat seat : listSeats(token, roomId, slotStart)) {
             summary.merge(seat.status(), 1L, Long::sum);
         }
         return summary;

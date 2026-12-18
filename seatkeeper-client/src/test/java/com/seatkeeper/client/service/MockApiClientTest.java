@@ -27,11 +27,13 @@ class MockApiClientTest {
 
     private MutableClock clock;
     private MockApiClient api;
+    private String catalogToken;
 
     @BeforeEach
     void setUp() {
         clock = new MutableClock(LocalDateTime.of(2026, 11, 10, 7, 30), MockApiClient.ZONE);
         api = new MockApiClient(clock, false);
+        catalogToken = api.login("20230101", "123456").token();
     }
 
     @Test
@@ -113,7 +115,7 @@ class MockApiClientTest {
 
         api.cancel(session.token(), reservation.getId());
 
-        Seat after = api.listSeats("R1", slot()).stream()
+        Seat after = api.listSeats(catalogToken, "R1", slot()).stream()
                 .filter(item -> item.id() == seat.id())
                 .findFirst()
                 .orElseThrow();
@@ -141,10 +143,22 @@ class MockApiClientTest {
 
     @Test
     void roomsAndSeatsAreAvailable() {
-        List<Seat> seats = api.listSeats("R1", slot());
+        List<Seat> seats = api.listSeats(catalogToken, "R1", slot());
         assertEquals(48, seats.size());
         assertTrue(seats.stream().anyMatch(Seat::isReservable));
-        assertNotNull(api.listRooms().get(0));
+        assertNotNull(api.listRooms(catalogToken).get(0));
+    }
+
+    @Test
+    void replayCannotChangeTheSeatOrReadAnotherStudentsBooking() {
+        UserSession other = api.login("20230102", "123456");
+        var own = api.reserve(catalogToken, 1, slot(), "same");
+        assertEquals("IDEMPOTENCY_CONFLICT", assertThrows(ApiException.class,
+                () -> api.reserve(catalogToken, 2, slot(), "same")).getCode());
+        var theirs = api.reserve(other.token(), 2, slot(), "same");
+        assertTrue(own.getId() != theirs.getId());
+        api.logout(other.token());
+        assertThrows(ApiException.class, () -> api.listRooms(other.token()));
     }
 
     private LocalDateTime slot() {
@@ -152,7 +166,7 @@ class MockApiClientTest {
     }
 
     private Seat firstAvailableSeat() {
-        return api.listSeats("R1", slot()).stream()
+        return api.listSeats(catalogToken, "R1", slot()).stream()
                 .filter(Seat::isReservable)
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("没有可预约座位"));

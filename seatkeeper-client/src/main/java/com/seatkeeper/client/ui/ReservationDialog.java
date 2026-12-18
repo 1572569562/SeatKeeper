@@ -6,12 +6,9 @@ import com.seatkeeper.client.model.Seat;
 import com.seatkeeper.client.model.Slot;
 import com.seatkeeper.client.service.ApiClient;
 import javafx.geometry.Insets;
-import javafx.geometry.Pos;
 import javafx.scene.Scene;
-import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
@@ -56,41 +53,11 @@ public final class ReservationDialog {
         addRow(info, 3, "签到截止", UiKit.hm(deadline));
         addRow(info, 4, "规则", "开始后 15 分钟内需签到，超时将释放座位并扣 10 分");
 
-        Label error = new Label();
-        error.getStyleClass().add("error-text");
-        error.setWrapText(true);
-        error.setVisible(false);
-        error.setManaged(false);
+        ReservationForm form = new ReservationForm(stage, "确认预约");
+        form.confirm.setOnAction(event -> form.submit(
+                () -> api.reserve(token, seat.id(), start, idempotencyKey), onSuccess));
 
-        Button confirm = new Button("确认预约");
-        confirm.getStyleClass().add("primary-btn");
-        Button cancel = new Button("取消");
-        cancel.getStyleClass().add("ghost-btn");
-        cancel.setOnAction(event -> stage.close());
-
-        HBox actions = new HBox(10, UiKit.spacer(), cancel, confirm);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-
-        confirm.setOnAction(event -> {
-            confirm.setDisable(true);
-            cancel.setDisable(true);
-            confirm.setText("提交中…");
-            error.setVisible(false);
-            error.setManaged(false);
-            UiKit.async(() -> api.reserve(token, seat.id(), start, idempotencyKey), reservation -> {
-                stage.close();
-                onSuccess.accept(reservation);
-            }, throwable -> {
-                confirm.setDisable(false);
-                cancel.setDisable(false);
-                confirm.setText("确认预约");
-                error.setText(UiKit.errorText(throwable));
-                error.setVisible(true);
-                error.setManaged(true);
-            });
-        });
-
-        VBox root = new VBox(16, title, info, error, actions);
+        VBox root = new VBox(16, title, info, form.error, form.actions);
         root.getStyleClass().add("dialog-root");
         root.setPadding(new Insets(22));
 

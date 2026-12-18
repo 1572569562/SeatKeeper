@@ -93,6 +93,7 @@ public final class UiKit {
         if (host == null) {
             return;
         }
+        host.getChildren().removeIf(node -> node.getStyleClass().contains("toast"));
         Label toast = new Label(message);
         toast.getStyleClass().addAll("toast", error ? "toast-error" : "toast-ok");
         toast.setWrapText(true);

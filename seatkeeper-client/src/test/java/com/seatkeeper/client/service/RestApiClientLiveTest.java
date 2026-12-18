@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * 真机联调（不参与默认构建）：需要服务端 8080、通知网关 8082、MySQL 3307 都在运行，
- * 且库里有可登录的联调账号 20239001 / ClientTest@123（id=11001）。
+ * 且库里有可登录的联调账号。用 LIVE_STUDENT_PASSWORD 和 MYSQL_PWD 提供联调环境凭据。
  *
  * <pre>
  * mvn -pl seatkeeper-client test -Dtest=RestApiClientLiveTest ^
@@ -33,9 +33,9 @@ class RestApiClientLiveTest {
     private static final String BASE = System.getProperty("live.baseUrl");
     private static final String GATEWAY = System.getProperty("live.gatewayUrl");
     private static final String MYSQL = System.getProperty("live.mysql", "D:\\mysql\\bin\\mysql.exe");
-    private static final String STUDENT = "20239001";
-    private static final String PASSWORD = "ClientTest@123";
-    private static final long USER_ID = 11001L;
+    private static final String STUDENT = System.getProperty("live.student", "20239001");
+    private static final String PASSWORD = System.getenv("LIVE_STUDENT_PASSWORD");
+    private static final long USER_ID = Long.getLong("live.userId", 11001L);
 
     @Test
     void resumeAfterClientRestart(@TempDir Path dir) throws Exception {
@@ -82,14 +82,15 @@ class RestApiClientLiveTest {
                 new LocalNotificationCursorStore(dir));
         String token = client.login(STUDENT, PASSWORD).token();
 
-        List<NotificationItem> items = client.notifications(token, 0);
-
-        assertTrue(maxId(items, 0) >= 0);
+        long expected = insertNotification("联调-网关关闭后直连");
+        List<NotificationItem> items = client.notifications(token, expected - 1);
+        assertTrue(items.stream().anyMatch(item -> item.getId() == expected));
     }
 
     private static void assumeLive() {
         assumeTrue(BASE != null && GATEWAY != null,
                 "需要 -Dlive.baseUrl 与 -Dlive.gatewayUrl 才跑真机联调");
+        assertTrue(PASSWORD != null && !PASSWORD.isBlank(), "请设置 LIVE_STUDENT_PASSWORD");
     }
 
     /** 模拟"别人给你发了通知"：直接写库，等服务端/网关轮询到 */
@@ -97,13 +98,18 @@ class RestApiClientLiveTest {
         String sql = "INSERT INTO notification (user_id, type, content) VALUES (" + USER_ID
                 + ", 'SYSTEM', '" + content + "'); SELECT LAST_INSERT_ID();";
         Process process = new ProcessBuilder(MYSQL,
-                "--host=127.0.0.1", "--port=3307", "--user=seatkeeper",
-                "--password=SeatKeeper_app_2026", "--database=seatkeeper",
+                "--no-defaults", "--host=127.0.0.1", "--port=" + System.getProperty("live.dbPort", "3307"),
+                "--user=" + System.getProperty("live.dbUser", "seatkeeper"),
+                "--database=" + System.getProperty("live.dbName", "seatkeeper"),
                 "--default-character-set=utf8mb4", "-N", "-B", "-e", sql)
                 .redirectErrorStream(true)
                 .start();
+        if (!process.waitFor(20, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new IllegalStateException("mysql 超时");
+        }
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-        assertTrue(process.waitFor(20, TimeUnit.SECONDS), "mysql 超时");
+        assertEquals(0, process.exitValue(), output);
         String[] lines = output.split("\\R");
         String last = lines[lines.length - 1].trim();
         try {

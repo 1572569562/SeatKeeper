@@ -62,6 +62,9 @@ public final class NotificationDrawer {
                 time.getStyleClass().add("notif-time");
                 VBox box = new VBox(4, content, time);
                 box.setPadding(new Insets(4, 2, 4, 2));
+                // 虚拟列表默认按最长一行计算内容宽度，显式限制宽度才能让长通知折行。
+                box.maxWidthProperty().bind(view.widthProperty().subtract(42));
+                box.prefWidthProperty().bind(box.maxWidthProperty());
                 setGraphic(box);
             }
         });
@@ -85,13 +88,22 @@ public final class NotificationDrawer {
             empty.setManaged(true);
         });
 
-        markAll.setOnAction(event -> UiKit.async(() -> {
-            api.markNotificationsRead(token);
-            return Boolean.TRUE;
-        }, done -> {
-            reload.run();
-            onChanged.run();
-        }, error -> UiKit.toast(null, UiKit.errorText(error), true)));
+        markAll.setOnAction(event -> {
+            markAll.setDisable(true);
+            UiKit.async(() -> {
+                api.markNotificationsRead(token);
+                return Boolean.TRUE;
+            }, done -> {
+                markAll.setDisable(false);
+                reload.run();
+                onChanged.run();
+            }, error -> {
+                markAll.setDisable(false);
+                empty.setText(UiKit.errorText(error));
+                empty.setVisible(true);
+                empty.setManaged(true);
+            });
+        });
 
         HBox footer = new HBox(10, markAll, UiKit.spacer(), close);
         footer.setAlignment(Pos.CENTER_RIGHT);
