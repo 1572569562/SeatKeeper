@@ -63,14 +63,14 @@ public record GuardianConfig(
      */
     public static GuardianConfig load(Map<String, String> env, List<String> args) {
         Map<String, String> overrides = parseArgs(args);
-        String baseUrl = value(env, overrides, "base-url", "GUARDIAN_SERVICE_BASE_URL", DEFAULT_BASE_URL);
+        String baseUrl = firstValue(overrides, env, "base-url", "GUARDIAN_SERVICE_BASE_URL", "SERVICE_BASE_URL", DEFAULT_BASE_URL);
         String token = value(env, overrides, "token", "INTERNAL_TOKEN", DEFAULT_TOKEN);
         int interval = number(env, overrides, "interval", "GUARDIAN_INTERVAL_SECONDS", 30);
         int limit = number(env, overrides, "limit", "GUARDIAN_BATCH_LIMIT", 100);
         int maxRounds = number(env, overrides, "max-rounds", "GUARDIAN_MAX_ROUNDS", 5);
         int catchupRounds = number(env, overrides, "catchup-rounds", "GUARDIAN_CATCHUP_ROUNDS", 20);
-        int connectTimeout = number(env, overrides, "connect-timeout-ms", "GUARDIAN_CONNECT_TIMEOUT_MS", 2000);
-        int readTimeout = number(env, overrides, "read-timeout-ms", "GUARDIAN_READ_TIMEOUT_MS", 10000);
+        int connectTimeout = number(env, overrides, "connect-timeout-ms", "GUARDIAN_CONNECT_TIMEOUT_MS", 5000);
+        int readTimeout = number(env, overrides, "read-timeout-ms", "GUARDIAN_READ_TIMEOUT_MS", 30000);
         String logFile = value(env, overrides, "log-file", "GUARDIAN_LOG_FILE", "");
 
         baseUrl = normalizeBaseUrl(baseUrl);
@@ -131,6 +131,33 @@ public record GuardianConfig(
             overrides.put(arg.substring(2, eq), arg.substring(eq + 1));
         }
         return overrides;
+    }
+
+    /**
+     * 多个环境变量名按顺序回退：兼容外部工作单使用的 SERVICE_BASE_URL。
+     *
+     * @param overrides 命令行覆盖
+     * @param env 环境变量
+     * @param key 命令行键名
+     * @param envKey 主环境变量名
+     * @param aliasEnvKey 兼容用的备用环境变量名
+     * @param defaultValue 默认值
+     * @return 最终取值
+     */
+    private static String firstValue(Map<String, String> overrides, Map<String, String> env,
+                                     String key, String envKey, String aliasEnvKey, String defaultValue) {
+        if (overrides.containsKey(key)) {
+            return overrides.get(key).trim();
+        }
+        String primary = env.get(envKey);
+        if (primary != null && !primary.isBlank()) {
+            return primary.trim();
+        }
+        String alias = env.get(aliasEnvKey);
+        if (alias != null && !alias.isBlank()) {
+            return alias.trim();
+        }
+        return defaultValue;
     }
 
     /**

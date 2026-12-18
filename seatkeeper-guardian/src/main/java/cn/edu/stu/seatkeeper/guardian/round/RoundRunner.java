@@ -38,23 +38,55 @@ public final class RoundRunner {
     public Outcome run(boolean firstTick) {
         long startedAt = System.currentTimeMillis();
         int maxRounds = firstTick ? config.catchupRounds() : config.maxRounds();
-        Drain expire = drain("expire", maxRounds, client::expire);
-        Drain complete;
+        Drain expire = Drain.EMPTY;
+        Drain complete = Drain.EMPTY;
+        RuntimeException failure = null;
+        // 两个接口相互独立：一个失败也要把另一个调完（工作单要求），最后再统一抛给调度器退避。
+        try {
+            expire = drain("expire", maxRounds, client::expire);
+        } catch (RuntimeException error) {
+            failure = error;
+            logFailure("expire", error);
+        }
         try {
             complete = drain("complete", maxRounds, client::complete);
-        } catch (InternalApiException error) {
-            // 过期释放已经成功，完成批处理失败不应吞掉上一半结果：先记录，再向上抛。
-            EventLog.warn(LOGGER, "complete_failed", "reason", error.reason().name(),
-                    "status", error.status());
-            throw error;
+        } catch (RuntimeException error) {
+            if (failure == null) {
+                failure = error;
+            }
+            logFailure("complete", error);
         }
         long duration = System.currentTimeMillis() - startedAt;
         if (expire.capped() || complete.capped()) {
             EventLog.warn(LOGGER, "capped", "max_rounds", maxRounds,
                     "expire_rounds", expire.rounds(), "complete_rounds", complete.rounds());
         }
+        if (failure != null) {
+            EventLog.warn(LOGGER, "round_failed",
+                    "expire_processed", expire.result().processed(),
+                    "complete_processed", complete.result().processed(),
+                    "duration_ms", duration,
+                    "error_reason", failure instanceof InternalApiException api ? api.reason().name() : "UNEXPECTED");
+            throw failure;
+        }
         return new Outcome(expire.result(), complete.result(), expire.rounds(), complete.rounds(),
                 duration, firstTick);
+    }
+
+    /**
+     * 记录单个接口失败，不中断另一个接口的调用。
+     *
+     * @param batch 批次名，expire 或 complete
+     * @param error 失败异常
+     */
+    private static void logFailure(String batch, RuntimeException error) {
+        if (error instanceof InternalApiException api) {
+            EventLog.warn(LOGGER, "batch_failed", "batch", batch,
+                    "reason", api.reason().name(), "status", api.status());
+        } else {
+            EventLog.warn(LOGGER, "batch_failed", "batch", batch,
+                    "reason", "UNEXPECTED", "error_class", error.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -101,6 +133,8 @@ public final class RoundRunner {
      * @param capped 是否因达到轮次上限而停止
      */
     record Drain(BatchResult result, int rounds, boolean capped) {
+        /** 某一侧失败时用的空结果，保证另一侧照常调用。 */
+        static final Drain EMPTY = new Drain(new BatchResult(0, 0, 0), 0, false);
     }
 
     /**

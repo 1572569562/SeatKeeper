@@ -54,7 +54,7 @@ class RoundSchedulerTest {
                 throw new IllegalStateException("模拟服务不可用");
             }
             after.countDown();
-        }, () -> 30L, new Backoff(30, 60, new Random()), 30L);
+        }, () -> 30L, new Backoff(30, 60, new Random()));
         scheduler.start();
         try {
             assertTrue(after.await(2, TimeUnit.SECONDS), "异常后仍应继续调度");

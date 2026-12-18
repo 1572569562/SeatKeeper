@@ -119,13 +119,26 @@ class RoundRunnerTest {
     }
 
     @Test
-    @DisplayName("过期释放传输失败时不再调用完成批处理")
-    void skipsCompleteWhenExpireUnreachable() throws IOException {
-        service.close();
+    @DisplayName("过期释放失败不影响完成批处理，两个接口都要调用")
+    void stillCallsCompleteWhenExpireFails() {
+        service.enqueue(503, "busy");
+        service.enqueue(200, batch(0, 0, 0));
         RoundRunner runner = runner("5", "20");
         InternalApiException error = assertThrows(InternalApiException.class, () -> runner.run(false));
-        assertEquals(Reason.CONNECT, error.reason());
-        assertEquals(0, service.countPath("complete-batch"));
+        assertEquals(Reason.HTTP_5XX, error.reason());
+        assertEquals(1, service.countPath("expire-batch"));
+        assertEquals(1, service.countPath("complete-batch"), "过期接口失败后仍要调完成接口");
+    }
+
+    @Test
+    @DisplayName("过期释放 401 也继续调用完成接口")
+    void stillCallsCompleteWhenUnauthorized() {
+        service.enqueue(403, "forbidden");
+        service.enqueue(200, batch(0, 0, 0));
+        RoundRunner runner = runner("5", "20");
+        InternalApiException error = assertThrows(InternalApiException.class, () -> runner.run(false));
+        assertEquals(Reason.HTTP_401, error.reason());
+        assertEquals(1, service.countPath("complete-batch"));
     }
 
     @Test

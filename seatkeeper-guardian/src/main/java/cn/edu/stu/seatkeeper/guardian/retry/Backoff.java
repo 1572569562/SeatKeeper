@@ -25,7 +25,8 @@ public final class Backoff {
      * 使用默认起步与封顶。
      */
     public Backoff() {
-        this(DEFAULT_INITIAL_MILLIS, DEFAULT_MAX_MILLIS, new Random());
+        // 默认不抖动：工作单要求退避序列严格为 30/60/120/240/300 秒；需要抖动时显式传入 Random。
+        this(DEFAULT_INITIAL_MILLIS, DEFAULT_MAX_MILLIS, null);
     }
 
     /**
@@ -52,7 +53,7 @@ public final class Backoff {
         int streak = Math.max(1, failureStreak);
         int exponent = Math.min(streak - 1, 10);
         long base = Math.min(maxMillis, initialMillis * (1L << exponent));
-        double factor = 0.8 + 0.4 * random.nextDouble();
+        double factor = random == null ? 1.0 : 0.8 + 0.4 * random.nextDouble();
         long jittered = Math.round(base * factor);
         return Math.min(maxMillis, Math.max(1L, jittered));
     }
