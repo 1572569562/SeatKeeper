@@ -73,7 +73,7 @@ seatkeeper/
 └─ .env.example                   配置样例，不包含真实密码
 ```
 
-service健康接口为 `GET /api/v1/health`，Actuator为 `GET /actuator/health`；gateway健康检查为 `GET /actuator/health`、存活探针为 `GET /api/v1/gateway/ping`；没有匿名数据写入API。
+当前已实现 common、service、gateway、guardian、admin、client 六个模块。service健康接口为 `GET /api/v1/health`，Actuator为 `GET /actuator/health`；gateway健康检查为 `GET /actuator/health`、存活探针为 `GET /api/v1/gateway/ping`；guardian不进HTTP容器，只按30秒节奏调用内部批处理接口。没有匿名数据写入API。
 
 ### 学生端（seatkeeper-client，成员 1、2）
 
@@ -90,6 +90,19 @@ curl http://localhost:8082/api/v1/gateway/ping
 ```
 
 网关通过预约服务的内部接口读取通知，无需直连 MySQL。模块细节见 [网关模块说明](seatkeeper-gateway/README.md)。
+
+### 守护节点模块（seatkeeper-guardian，成员5）
+
+独立进程，部署在B机，无入站端口：每30秒调用 `expire-batch` / `complete-batch`，把超时未签到推进为 `EXPIRED`（扣10分）、把已结束仍使用中推进为 `COMPLETED`（加1分）。不直连数据库、不判业务规则、不保存本地进度，「只扣一次」由服务端状态条件更新与 `credit_log` 唯一键保证。
+
+```cmd
+mvn -q -DskipTests -pl seatkeeper-guardian -am package
+seatkeeper-guardian\start-guardian.bat
+:: 或只跑一轮
+java -jar seatkeeper-guardian\target\seatkeeper-guardian.jar --once
+```
+
+配置通过环境变量注入（`INTERNAL_TOKEN`、`GUARDIAN_SERVICE_BASE_URL` 等），B机常驻用 `scripts/install-guardian-service.ps1`（NSSM，需管理员）或 `deploy/guardian.service`（systemd）。验证：`scripts/smoke-member5.ps1`（12项）与 `scripts/drill-member5.ps1`（D1—D4）。模块细节见 [守护节点说明](seatkeeper-guardian/README.md)，实测见 [成员5验证记录](docs/成员5验证记录.md)。
 
 分层和命名参照 [java-springboot-backend-standards](https://github.com/beemines/java-springboot-backend-standards)：Controller → Service接口 → ServiceImpl → Mapper；DTO接收参数、PO对应数据库、VO对外返回。Result/ResultUtil位于common模块，响应字段保持 `code/message/data`，成功码为 `OK`。
 
