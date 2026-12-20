@@ -2,17 +2,19 @@
 
 软件工程课程集体项目（8 人 / 4 对）。团队仓库：[1572569562/SeatKeeper](https://github.com/1572569562/SeatKeeper)。
 
-系统围绕「预约 → 签到 → 超时释放 / 正常完成 → 信用反馈」这条闭环，由 6 个 Maven 模块组成，分布在 4 台机器上：
+系统围绕「预约 → 签到 → 超时释放 / 正常完成 → 信用反馈」这条闭环，由 6 个 Maven 模块组成，包含 5 个应用进程，按 A/B/C/D 四个逻辑角色部署：
 
-- **A 机**：预约服务（8080）+ MySQL（3306/3307 仅本机）
-- **B 机**：守护节点（无入站端口，每 30 秒调用 A 机内部批处理接口）
-- **C 机**：学生端 + 管理端（JavaFX 桌面程序）
-- **D 机**：通知网关（8082，轮询/推送通知，不直连 MySQL）
+- **A 角色**：预约服务（8080）+ MySQL（3306/3307 仅本机）
+- **B 角色**：守护节点（无入站端口，每 30 秒调用 A 机内部批处理接口）
+- **C 角色**：学生端 + 管理端（JavaFX 桌面程序）
+- **D 角色**：通知网关（8082，轮询/推送通知，不直连 MySQL）
+
+> **现场验证拓扑（三机）**：受可用设备限制，现场联调采用三台物理机：**机器 1 = A（服务+MySQL），机器 2 = B（守护节点），机器 3 = C/D 合并（通知网关 + 学生端 + 管理端）**。五个应用进程不变，预约服务、守护节点、通知网关仍分属三台不同机器，满足「多个分布式子系统运行在不同机器」；如有多余机器，可把 D 拆到第 4 台，配置不变。成员 2/5/6 的历史验证记录中写的「四机」是原四角色计划，以本说明的三机现场复核为准。
 
 ## 当前状态（2026-12-20）
 
 - main 已合入全部 6 个模块：`common`、`service`、`gateway`、`guardian`、`admin`、`client`。
-- 各模块的本机验证均已通过并留有记录（见下方「验证记录」）；**四机现场联调、真实拔网线、Windows 打包流程合入 main 仍待完成**。
+- 各模块的本机验证均已通过并留有记录（见下方「验证记录」）；**三机现场联调（A / B / C+D）、真实拔网线、Windows 打包流程合入 main 仍待完成**。
 - CI（`.github/workflows/ci.yml`）包含 `unit` → `integration`（真实 MySQL）→ `package` 三个 job。
   如 `integration` 在 `ReservationDialogsIT` 上报 `Unable to open DISPLAY` / `Toolkit not initialized`，是 Linux 构建机缺少图形环境，需要加 xvfb 或在 failsafe 中排除 UI IT。
 - `build/member2-windows-x64-10efced` 分支上的 Windows 打包 workflow（`member2-win-x64.yml`）尚未合入 main，触发条件与 checkout 引用固定在 build 分支，后续需要改到 main 或手动触发。
@@ -115,7 +117,7 @@ powershell -ExecutionPolicy Bypass -File scripts\smoke-quick.ps1 -BaseUrl http:/
 
 | 配置 | 环境变量 | 说明 |
 | --- | --- | --- |
-| 服务绑定地址 | `SERVER_ADDRESS` | 默认 `127.0.0.1`；四机部署时改为 A 机内网地址 |
+| 服务绑定地址 | `SERVER_ADDRESS` | 默认 `127.0.0.1`；三机现场部署时改为 A 机内网地址 |
 | 服务端口 | `SERVER_PORT` | 默认 `8080` |
 | 数据库 | `DB_URL` / `DB_USER` / `DB_PASSWORD` | 默认 `jdbc:mysql://127.0.0.1:3307/seatkeeper`，部署 A 机改 3306 |
 | JWT 密钥 | `JWT_SECRET` | 至少 32 字节，默认值仅供本机开发 |
@@ -180,12 +182,15 @@ mvn -Pintegration verify
 | `scripts/simulate-member2-client.ps1` | 学生端联调模拟 |
 | `scripts/backup.ps1` / `restore.ps1` / `reset-demo.ps1` / `explain.ps1` | 备份、恢复、重置演示数据、EXPLAIN |
 
-四机部署：
+部署（当前验证拓扑：三机；逻辑四角色 A/B/C/D）：
 
-- A 机：`SERVER_ADDRESS` 绑定 A 机内网地址，放行 8080；MySQL 仅本机访问；执行 `docker compose --env-file .env -f deploy/compose.mysql.yml up -d`（按手册改 3306）。
-- B 机：守护节点用 `scripts/install-guardian-service.ps1`（NSSM，需管理员）或 `deploy/guardian.service`（systemd）常驻；`GUARDIAN_SERVICE_BASE_URL` 指向 A 机，`INTERNAL_TOKEN` 与 A/D 一致。
-- C 机：学生端 `client.properties` 改为 `api.mode=rest`、`api.baseUrl=http://<A>:8080`、`gateway.baseUrl=http://<D>:8082`；管理端通过 `-Dapp.server.baseUrl=http://<A>:8080 -Dapp.auth.mode=http` 启动。
-- D 机：网关独立进程 8082，`GATEWAY_SERVICE_BASE_URL` 指向 A 机，`INTERNAL_TOKEN` 与 A/B 一致；放行 8082。
+- **机器 1（A）**：`SERVER_ADDRESS` 绑定 A 机内网地址，放行 8080；MySQL 仅本机访问；执行 `docker compose --env-file .env -f deploy/compose.mysql.yml up -d`（按手册改 3306）。
+- **机器 2（B）**：守护节点用 `scripts/install-guardian-service.ps1`（NSSM，需管理员）或 `deploy/guardian.service`（systemd）常驻；`GUARDIAN_SERVICE_BASE_URL` 指向 A 机，`INTERNAL_TOKEN` 与 A/C 机网关一致。
+- **机器 3（C+D 合并）**：
+  - 通知网关独立进程 8082：`GATEWAY_SERVICE_BASE_URL` 指向 A 机，`INTERNAL_TOKEN` 与 A/B 一致；放行 8082。
+  - 学生端 `client.properties` 改为 `api.mode=rest`、`api.baseUrl=http://<A>:8080`、`gateway.baseUrl=http://<机器3>:8082`。
+  - 管理端通过 `-Dapp.server.baseUrl=http://<A>:8080 -Dapp.auth.mode=http` 启动。
+- **可选四机**：如有第 4 台机器（D），只需把通知网关迁到 D 机，并把学生端 `gateway.baseUrl` 改成 `http://<D>:8082`、D 机放行 8082；A 的 `INTERNAL_TOKEN` 需与 D 一致。预约服务和守护节点配置不变。
 
 数据库备份/恢复/重置/EXPLAIN 的详细说明见 [`docs/运维说明.md`](docs/运维说明.md)；查询计划记录见 [`docs/EXPLAIN检查.md`](docs/EXPLAIN检查.md)。
 
@@ -198,26 +203,26 @@ mvn -Pintegration verify
 | [`docs/成员5验证记录.md`](docs/成员5验证记录.md) | 守护节点 62 项单测、冒烟 12/12、演练 14/14、NSSM 与重启自启 |
 | [`docs/成员6验证记录.md`](docs/成员6验证记录.md) | 网关轮询、游标补拉、WebSocket 与演练结果 |
 | [`docs/验证记录.md`](docs/验证记录.md) | 成员 4 数据层验证（33 项回归、备份恢复、Docker/原生 MySQL） |
-| [`docs/回归清单.md`](docs/回归清单.md) | 演示前 6 条验收 + 四机现场复核清单（已更新） |
+| [`docs/回归清单.md`](docs/回归清单.md) | 演示前 6 条验收 + 三机现场复核清单（已更新） |
 | [`docs/测试用例.md`](docs/测试用例.md) | 33 条用例与当前状态（已更新） |
-| [`docs/测试计划.md`](docs/测试计划.md) | 测试分层、环境、入口/出口准则、阻塞项 |
+| [`docs/测试计划.md`](docs/测试计划.md) | 测试分层、环境、入口/出口准则、当前风险 |
 | [`docs/数据字典.md`](docs/数据字典.md)、[`docs/DDL说明.md`](docs/DDL说明.md)、[`docs/建表语句_中文注释.sql`](docs/建表语句_中文注释.sql) | 7 张业务表说明 |
 | [`docs/数据层交接.md`](docs/数据层交接.md)、[`docs/架构说明-成员3.md`](docs/架构说明-成员3.md) | 分层与交接说明 |
-| [`docs/学生端说明.md`](docs/学生端说明.md)、[`docs/学生端安装与卸载.md`](docs/学生端安装与卸载.md)、[`docs/学生端自测清单.md`](docs/学生端自测清单.md) | 学生端使用与安装 |
+| [`docs/学生端说明.md`](docs/学生端说明.md)、[`docs/学生端安装与卸载.md`](docs/学生端安装与卸载.md)、[`docs/学生端自测清单.md`](docs/学生端自测清单.md) | 学生端使用与安装（三机验证时网关地址填机器 3） |
 | [`docs/网关WebSocket协议.md`](docs/网关WebSocket协议.md)、[`docs/网关客户端接入.md`](docs/网关客户端接入.md) | 网关协议与接入 |
 | [`docs/运维说明.md`](docs/运维说明.md) | 备份、恢复、重置、EXPLAIN |
 | [`seatkeeper-gateway/README.md`](seatkeeper-gateway/README.md)、[`seatkeeper-guardian/README.md`](seatkeeper-guardian/README.md)、[`seatkeeper-client/README.md`](seatkeeper-client/README.md)、[`seatkeeper-admin/README.md`](seatkeeper-admin/README.md) | 各模块说明（service 无单独 README，接口与规则见契约和成员 3 文档） |
 
 ## 已知限制与待办
 
-1. **四机现场联调未完成**：成员 2/5/6 的验证记录都写明了本机预演或单机跨命名空间验证，真机四机（A/B/C/D）、真实拔网线、现场停/重启演练仍需排期复核。
+1. **三机现场联调未完成**：成员 2/5/6 的验证记录都写明了本机预演或单机跨命名空间验证；现场计划按三机拓扑（A / B / C+D）执行，真实拔网线、现场停/重启演练仍需排期复核。
 2. **Windows 打包 workflow 未合入 main**：`member2-win-x64.yml` 只在 `build/member2-windows-x64-10efced` 分支，触发条件写死分支名、checkout 固定了 `ref`；后续要改为手动触发或 main 条件。
 3. **CI 的 JavaFX UI 测试**：`ReservationDialogsIT` 在 Linux 构建机上可能需要 xvfb，或在 failsafe 中排除 UI IT；普通单测/集成测试不受影响。
 4. **slot 只演示了固定日期**：演示数据有 7 个 2 小时时段，换日期需要生成/插入对应 `slot` 行（目前没有自动生成未来日期的脚本）。
 5. **包名不统一**：`service/gateway/guardian` 为 `cn.edu.stu.seatkeeper`，`admin/client` 为 `com.seatkeeper`；不影响运行，后续统一时可批量调整。
 6. **管理端信用调整必须绑定一条该学生的预约**（`credit_log.reservation_id NOT NULL`），且同一预约同一原因只能调整一次。
 7. **预约服务端口 8081 未使用**（按手册预留）。
-8. **本机性能基线**：座位图 p95 6.4 ms、20 并发 p95 44.3 ms（成员 3 记录，要求 <300 ms）；200 并发 JMeter 压测与四机复测待补。
+8. **本机性能基线**：座位图 p95 6.4 ms、20 并发 p95 44.3 ms（成员 3 记录，要求 <300 ms）；200 并发 JMeter 压测与现场三机复测待补。
 9. `slot` 结束时间只能来自固定时段；早到不能签到，签到窗口为 `[slotStart, slotStart+15min]`。
 10. 数据库结构已有 `V3__checked_in_at.sql`，`reservation` 暂无 `created_at` / `cancel_reason`；如需按创建时间排序或记录取消原因，后续新增 V4 迁移，不要修改已执行的 V1。
 
