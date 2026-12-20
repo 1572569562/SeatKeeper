@@ -173,7 +173,7 @@ mvn -Pintegration verify
 
 | 脚本 | 用途 |
 | --- | --- |
-| `scripts/smoke-quick.ps1` | 健康检查、座位/时段、鉴权拦截（6 项） |
+| `scripts/smoke-quick.ps1` | 健康检查、未登录拦截；提供账号/内部 Token 后可追加登录查询与内部接口检查（PS 5.1 可跑） |
 | `scripts/smoke-member3.ps1` | 服务端全链路 14 项（需 PowerShell 7.2+） |
 | `scripts/smoke-member5.ps1` | 守护节点闭环 12 项 |
 | `scripts/smoke-member6-w4.ps1` | 网关轮询/投递冒烟 |
