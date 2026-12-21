@@ -1,0 +1,60 @@
+name: seatkeeper
+
+# 机器 A：MySQL + 预约服务（构建上下文为仓库根目录）。
+# 用法：docker compose --env-file .env -f deploy/compose.yml up -d --build
+# A 机按手册改 .env：MYSQL_PORT=3306、DB_URL 中端口改 3306、SERVER_ADDRESS=0.0.0.0；
+# 服务端口默认 8080（8081 按手册预留未使用），MySQL 仅绑定 127.0.0.1。
+services:
+  mysql:
+    image: mysql:8.0.44
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-seatkeeper}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+08:00
+    ports:
+      - 127.0.0.1:${MYSQL_PORT:-3307}:3306
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD="$${MYSQL_ROOT_PASSWORD}" mysqladmin ping --host=127.0.0.1 --user=root --silent']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  service:
+    build:
+      context: ..
+      dockerfile: deploy/service.Dockerfile
+    image: seatkeeper-service:local
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8080
+      # 默认加载 demo profile（演示账号 + 演示数据）；正式环境可在 .env 设为 default。
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-demo}
+      DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-seatkeeper}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai
+      DB_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      DB_POOL_MIN: ${DB_POOL_MIN:-2}
+      JWT_SECRET: ${JWT_SECRET:-seatkeeper-dev-only-secret-change-me-32bytes}
+      JWT_TTL_HOURS: ${JWT_TTL_HOURS:-8}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN in .env}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-Demo@123456}
+      TZ: Asia/Shanghai
+    ports:
+      - ${SERVICE_BIND:-0.0.0.0}:${SERVICE_PORT:-8080}:8080
+
+volumes:
+  mysql_data:
