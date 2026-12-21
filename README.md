@@ -205,7 +205,7 @@ mvn -Pintegration verify
 | [`docs/成员6验证记录.md`](docs/成员6验证记录.md) | 网关轮询、游标补拉、WebSocket 与演练结果 |
 | [`docs/验证记录.md`](docs/验证记录.md) | 成员 4 数据层验证（33 项回归、备份恢复、Docker/原生 MySQL） |
 | [`docs/回归清单.md`](docs/回归清单.md) | 演示前 6 条验收 + 三机现场复核清单（已更新） |
-| [`docs/测试用例.md`](docs/测试用例.md) | 33 条用例与当前状态（已更新） |
+| [`docs/测试用例.md`](docs/测试用例.md) | 31 条用例与当前状态（已更新） |
 | [`docs/测试计划.md`](docs/测试计划.md) | 测试分层、环境、入口/出口准则、当前风险 |
 | [`docs/数据字典.md`](docs/数据字典.md)、[`docs/DDL说明.md`](docs/DDL说明.md)、[`docs/建表语句_中文注释.sql`](docs/建表语句_中文注释.sql) | 7 张业务表说明 |
 | [`docs/数据层交接.md`](docs/数据层交接.md)、[`docs/架构说明-成员3.md`](docs/架构说明-成员3.md) | 分层与交接说明 |
@@ -224,9 +224,8 @@ mvn -Pintegration verify
 5. **包名不统一**：`service/gateway/guardian` 为 `cn.edu.stu.seatkeeper`，`admin/client` 为 `com.seatkeeper`；不影响运行，后续统一时可批量调整。
 6. **管理端信用调整必须绑定一条该学生的预约**（`credit_log.reservation_id NOT NULL`），且同一预约同一原因只能调整一次。
 7. **预约服务端口 8081 未使用**（按手册预留）。
-8. **本机性能基线**：座位图 p95 6.4 ms、20 并发 p95 44.3 ms（成员 3 记录，要求 <300 ms）；200 并发 JMeter 压测待补（三机现场功能联调已通过）。
-9. `slot` 结束时间只能来自固定时段；早到不能签到，签到窗口为 `[slotStart, slotStart+15min]`。
-10. 数据库结构已有 `V3__checked_in_at.sql`，`reservation` 暂无 `created_at` / `cancel_reason`；如需按创建时间排序或记录取消原因，后续新增 V4 迁移，不要修改已执行的 V1。
+8. `slot` 结束时间只能来自固定时段；早到不能签到，签到窗口为 `[slotStart, slotStart+15min]`。
+9. 数据库结构已有 `V3__checked_in_at.sql`，`reservation` 暂无 `created_at` / `cancel_reason`；如需按创建时间排序或记录取消原因，后续新增 V4 迁移，不要修改已执行的 V1。
 
 ## 分工与交付
 
