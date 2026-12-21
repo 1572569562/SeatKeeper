@@ -11,10 +11,10 @@
 
 > **现场验证拓扑（三机）**：受可用设备限制，现场联调采用三台物理机：**机器 1 = A（服务+MySQL），机器 2 = B（守护节点），机器 3 = C/D 合并（通知网关 + 学生端 + 管理端）**。五个应用进程不变，预约服务、守护节点、通知网关仍分属三台不同机器，满足「多个分布式子系统运行在不同机器」；如有多余机器，可把 D 拆到第 4 台，配置不变。成员 2/5/6 的历史验证记录中写的「四机」是原四角色计划，以本说明的三机现场复核为准。
 
-## 当前状态（2026-12-20）
+## 当前状态（2026-12-21）
 
 - main 已合入全部 6 个模块：`common`、`service`、`gateway`、`guardian`、`admin`、`client`。
-- 各模块的本机验证均已通过并留有记录（见下方「验证记录」）；**三机现场联调（A / B / C+D）、真实拔网线、Windows 打包流程合入 main 仍待完成**。
+- 各模块的本机验证均已通过并留有记录（见下方「验证记录」）；**三机现场联调（A / B / C+D）已完成：2026-12-20 六条验收 6/6，2026-12-21 复核 C→A 健康/冒烟与 B→A 8080 连通；真实拔网线、Windows 打包流程合入 main 仍待完成**。
 - CI（`.github/workflows/ci.yml`）包含 `unit` → `integration`（真实 MySQL）→ `package` 三个 job。
   如 `integration` 在 `ReservationDialogsIT` 上报 `Unable to open DISPLAY` / `Toolkit not initialized`，是 Linux 构建机缺少图形环境，需要加 xvfb 或在 failsafe 中排除 UI IT。
 - `build/member2-windows-x64-10efced` 分支上的 Windows 打包 workflow（`member2-win-x64.yml`）尚未合入 main，触发条件与 checkout 引用固定在 build 分支，后续需要改到 main 或手动触发。
@@ -215,14 +215,14 @@ mvn -Pintegration verify
 
 ## 已知限制与待办
 
-1. **三机现场联调未完成**：成员 2/5/6 的验证记录都写明了本机预演或单机跨命名空间验证；现场计划按三机拓扑（A / B / C+D）执行，真实拔网线、现场停/重启演练仍需排期复核。
+1. **三机现场联调已完成**：2026-12-20 六条验收 6/6，2026-12-21 C→A smoke 13/0/0、7/0/6，B→A 8080 TCP 成功；四机真机未做（当前交付按三机拓扑），真实拔网线仍未做。
 2. **Windows 打包 workflow 未合入 main**：`member2-win-x64.yml` 只在 `build/member2-windows-x64-10efced` 分支，触发条件写死分支名、checkout 固定了 `ref`；后续要改为手动触发或 main 条件。
 3. **CI 的 JavaFX UI 测试**：`ReservationDialogsIT` 在 Linux 构建机上可能需要 xvfb，或在 failsafe 中排除 UI IT；普通单测/集成测试不受影响。
 4. **slot 只演示了固定日期**：演示数据有 7 个 2 小时时段，换日期需要生成/插入对应 `slot` 行（目前没有自动生成未来日期的脚本）。
 5. **包名不统一**：`service/gateway/guardian` 为 `cn.edu.stu.seatkeeper`，`admin/client` 为 `com.seatkeeper`；不影响运行，后续统一时可批量调整。
 6. **管理端信用调整必须绑定一条该学生的预约**（`credit_log.reservation_id NOT NULL`），且同一预约同一原因只能调整一次。
 7. **预约服务端口 8081 未使用**（按手册预留）。
-8. **本机性能基线**：座位图 p95 6.4 ms、20 并发 p95 44.3 ms（成员 3 记录，要求 <300 ms）；200 并发 JMeter 压测与现场三机复测待补。
+8. **本机性能基线**：座位图 p95 6.4 ms、20 并发 p95 44.3 ms（成员 3 记录，要求 <300 ms）；200 并发 JMeter 压测待补（三机现场功能联调已通过）。
 9. `slot` 结束时间只能来自固定时段；早到不能签到，签到窗口为 `[slotStart, slotStart+15min]`。
 10. 数据库结构已有 `V3__checked_in_at.sql`，`reservation` 暂无 `created_at` / `cancel_reason`；如需按创建时间排序或记录取消原因，后续新增 V4 迁移，不要修改已执行的 V1。
 

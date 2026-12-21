@@ -41,7 +41,7 @@ pwsh -File .\scripts\start-guardian.ps1 -Once -JavaHome $env:JAVA_HOME
 
 ## 日志与指标
 
-事件日志固定一行，便于 `findstr`/`rg` 与录屏：
+事件日志固定一行，便于 `findstr`/`rg`：
 
 ```text
 2026-12-11T04:07:18+08:00 level=INFO event=round round=1 expire_processed=3 expire_skipped=0 expire_failed=0 complete_processed=1 complete_skipped=0 complete_failed=0 rounds=2 duration_ms=92 failure_streak=0 expiry_lag_seconds=30

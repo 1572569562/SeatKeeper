@@ -9,7 +9,7 @@ import java.util.logging.LogRecord;
 /**
  * 单行日志格式：{@code <ISO 时间> level=INFO event=... k=v ...}。
  *
- * <p>固定成一行是为了三件事：用 findstr/ripgrep 能抓、录屏时一屏能放下、
+ * <p>固定成一行是为了三件事：用 findstr/ripgrep 能抓、控制台一屏能放下、
  * 出问题时能直接贴进 issue。堆栈只在 DEBUG 级别才展开。
  */
 public final class OneLineFormatter extends Formatter {
