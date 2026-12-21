@@ -1,0 +1,126 @@
+name: SeatKeeper Windows x64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'seatkeeper-client/**'
+      - 'scripts/package-client.py'
+      - 'pom.xml'
+      - '.github/workflows/package-client-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: x64
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify source and WiX Toolset 3.14.1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = git rev-parse HEAD
+          if ($source -ne $env:GITHUB_SHA) { throw 'Unexpected source commit' }
+          Write-Host "Building $source on $env:PROCESSOR_ARCHITECTURE"
+          $zip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+          $wix = Join-Path $env:RUNNER_TEMP 'wix314'
+          Invoke-WebRequest 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $zip -MaximumRetryCount 3
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31') { throw 'WiX checksum mismatch' }
+          Expand-Archive $zip -DestinationPath $wix
+          $wix | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run student tests and build MSI
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Command candle.exe,light.exe,jpackage.exe,mvn,python
+          python scripts/package-client.py --dest dist
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+          if (!(Test-Path 'dist/SeatKeeper-1.0.0.msi')) { throw 'MSI missing' }
+          Get-FileHash 'dist/SeatKeeper-1.0.0.msi' | Format-List
+
+      - name: Install MSI, check both login windows and uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Resolve-Path 'dist/SeatKeeper-1.0.0.msi').Path
+          $app = Join-Path $env:ProgramFiles 'SeatKeeper\SeatKeeper.exe'
+          function Invoke-Installer([string] $operation) {
+            $log = Join-Path $env:RUNNER_TEMP "seatkeeper-$operation.log"
+            $arguments = "/$operation ""$msi"" /qn /norestart /L*v ""$log"""
+            $p = Start-Process -FilePath msiexec.exe -ArgumentList $arguments -PassThru -Wait
+            if ($p.ExitCode -notin @(0,3010)) {
+              Get-Content $log | Select-String -Pattern 'Return value 3' -Context 16,2
+              throw "msiexec /$operation failed with code $($p.ExitCode)"
+            }
+            Write-Host "msiexec /$operation returned $($p.ExitCode)"
+          }
+          function Test-Login([string] $mode) {
+            $appDir = Split-Path $app
+            $p = Start-Process -FilePath $app -ArgumentList "--api.mode=$mode" -WorkingDirectory $appDir -PassThru
+            try {
+              $window = $null
+              for ($n=0; $n -lt 60; $n++) {
+                Start-Sleep -Milliseconds 500
+                $window = Get-Process -Name SeatKeeper -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'SeatKeeper 学生端' } | Select-Object -First 1
+                if ($window) { break }
+                if ($p.HasExited -and !(Get-Process -Name SeatKeeper -ErrorAction SilentlyContinue)) { break }
+              }
+              Get-Process -Name SeatKeeper -ErrorAction SilentlyContinue | Format-List Id,MainWindowTitle,Responding,Path
+              if (!$window -or !$window.Responding) { throw "No responsive login window in $mode" }
+              Write-Host "Verified $mode login window: $($window.MainWindowTitle)"
+              $null = $window.CloseMainWindow()
+              $null = $window.WaitForExit(5000)
+            } finally {
+              Get-Process -Name SeatKeeper -ErrorAction SilentlyContinue | Stop-Process -Force
+              Start-Sleep -Seconds 1
+            }
+          }
+          if (Test-Path $app) { throw 'Unexpected existing installation' }
+          Invoke-Installer 'i'
+          try {
+            if (!(Test-Path $app)) { throw 'Installed app missing' }
+            if (!(Test-Path "$env:ProgramFiles\SeatKeeper\runtime\bin\server\jvm.dll")) { throw 'Missing bundled JVM' }
+            $env:JAVA_HOME = ''
+            $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+            Test-Login 'mock'
+            Test-Login 'rest'
+          } finally {
+            Invoke-Installer 'x'
+          }
+          if (Test-Path $app) { throw 'Application remains after uninstall' }
+          Write-Host 'Windows x64 installation, startup and uninstall verified'
+
+      - name: Save tested Windows MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: SeatKeeper-1.0.0-windows-x64
+          path: dist/SeatKeeper-1.0.0.msi
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Save portable app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SeatKeeper-1.0.0-windows-x64-portable
+          path: dist/SeatKeeper/
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,9 @@
+.git
+.github
+**/target
+logs
+dist
+*.log
+.env
+.idea
+*.iml

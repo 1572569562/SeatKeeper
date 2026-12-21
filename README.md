@@ -14,7 +14,7 @@
 ## 当前状态（2026-12-20）
 
 - main 已合入全部 6 个模块：`common`、`service`、`gateway`、`guardian`、`admin`、`client`。
-- 各模块的本机验证均已通过并留有记录（见下方「验证记录」）；**三机现场联调（A / B / C+D）、真实拔网线、Windows 打包流程合入 main 仍待完成**。
+- 各模块的本机验证均已通过并留有记录（见下方「验证记录」）；**三机现场联调（A / B / C+D）、真实拔网线仍需现场排期复核**。W7 已补齐：A 机全栈 `deploy/compose.yml` + `scripts/start-a-machine.ps1`、B/D 机 NSSM 安装脚本（`install-guardian-service.ps1` / `install-gateway-service.ps1`）、Windows 打包 workflow 已合入 main（`package-client-windows.yml`），部署步骤见 [`docs/部署手册.md`](docs/部署手册.md)。
 - CI（`.github/workflows/ci.yml`）包含 `unit` → `integration`（真实 MySQL）→ `package` 三个 job。
   如 `integration` 在 `ReservationDialogsIT` 上报 `Unable to open DISPLAY` / `Toolkit not initialized`，是 Linux 构建机缺少图形环境，需要加 xvfb 或在 failsafe 中排除 UI IT。
 - `build/member2-windows-x64-10efced` 分支上的 Windows 打包 workflow（`member2-win-x64.yml`）尚未合入 main，触发条件与 checkout 引用固定在 build 分支，后续需要改到 main 或手动触发。
@@ -180,19 +180,21 @@ mvn -Pintegration verify
 | `scripts/simulate-ws-clients.ps1` | WebSocket 隔离/重连/心跳 |
 | `scripts/drill-member5.ps1 -Case All` | 守护节点故障演练 D1–D4（14 项） |
 | `scripts/simulate-member2-client.ps1` | 学生端联调模拟 |
+| `scripts/start-a-machine.ps1` | A 机一条命令：构建并启动 MySQL+预约服务，轮询 `/api/v1/health` |
+| `scripts/install-gateway-service.ps1` | C/D 机通知网关 NSSM 服务：install/start/stop/restart/remove/status |
 | `scripts/backup.ps1` / `restore.ps1` / `reset-demo.ps1` / `explain.ps1` | 备份、恢复、重置演示数据、EXPLAIN |
 
 部署（当前验证拓扑：三机；逻辑四角色 A/B/C/D）：
 
-- **机器 1（A）**：`SERVER_ADDRESS` 绑定 A 机内网地址，放行 8080；MySQL 仅本机访问；执行 `docker compose --env-file .env -f deploy/compose.mysql.yml up -d`（按手册改 3306）。
-- **机器 2（B）**：守护节点用 `scripts/install-guardian-service.ps1`（NSSM，需管理员）或 `deploy/guardian.service`（systemd）常驻；`GUARDIAN_SERVICE_BASE_URL` 指向 A 机，`INTERNAL_TOKEN` 与 A/C 机网关一致。
+- **机器 1（A）**：`SERVICE_BIND=0.0.0.0`，放行 8080；一条命令 `pwsh -File scripts/start-a-machine.ps1`（内部执行 `docker compose --env-file .env -f deploy/compose.yml up -d --build`，MySQL 8.0 + 预约服务容器，MySQL 只映射到本机回环；`MYSQL_PORT` 按手册改 3306 或保留 3307）。
+- **机器 2（B）**：守护节点用 `scripts/install-guardian-service.ps1 -Action install`（NSSM，需管理员）或 `deploy/guardian.service`（systemd）常驻；`GUARDIAN_SERVICE_BASE_URL` 指向 A 机，`INTERNAL_TOKEN` 与 A/C 机网关一致。
 - **机器 3（C+D 合并）**：
-  - 通知网关独立进程 8082：`GATEWAY_SERVICE_BASE_URL` 指向 A 机，`INTERNAL_TOKEN` 与 A/B 一致；放行 8082。
+  - 通知网关独立进程 8082：`GATEWAY_SERVICE_BASE_URL` 指向 A 机，`INTERNAL_TOKEN` 与 A/B 一致；放行 8082；NSSM 常驻用 `scripts/install-gateway-service.ps1 -Action install`。
   - 学生端 `client.properties` 改为 `api.mode=rest`、`api.baseUrl=http://<A>:8080`、`gateway.baseUrl=http://<机器3>:8082`。
   - 管理端通过 `-Dapp.server.baseUrl=http://<A>:8080 -Dapp.auth.mode=http` 启动。
 - **可选四机**：如有第 4 台机器（D），只需把通知网关迁到 D 机，并把学生端 `gateway.baseUrl` 改成 `http://<D>:8082`、D 机放行 8082；A 的 `INTERNAL_TOKEN` 需与 D 一致。预约服务和守护节点配置不变。
 
-数据库备份/恢复/重置/EXPLAIN 的详细说明见 [`docs/运维说明.md`](docs/运维说明.md)；查询计划记录见 [`docs/EXPLAIN检查.md`](docs/EXPLAIN检查.md)。
+三机部署、`.env` 配置矩阵、一条命令启动、NSSM 注册、停服务/停网关演练与回滚见 [`docs/部署手册.md`](docs/部署手册.md)；数据库备份/恢复/重置/EXPLAIN 的详细说明见 [`docs/运维说明.md`](docs/运维说明.md)；查询计划记录见 [`docs/EXPLAIN检查.md`](docs/EXPLAIN检查.md)。
 
 ## 验证记录与文档
 
@@ -210,14 +212,15 @@ mvn -Pintegration verify
 | [`docs/数据层交接.md`](docs/数据层交接.md)、[`docs/架构说明-成员3.md`](docs/架构说明-成员3.md) | 分层与交接说明 |
 | [`docs/学生端说明.md`](docs/学生端说明.md)、[`docs/学生端安装与卸载.md`](docs/学生端安装与卸载.md)、[`docs/学生端自测清单.md`](docs/学生端自测清单.md) | 学生端使用与安装（三机验证时网关地址填机器 3） |
 | [`docs/网关WebSocket协议.md`](docs/网关WebSocket协议.md)、[`docs/网关客户端接入.md`](docs/网关客户端接入.md) | 网关协议与接入 |
+| [`docs/部署手册.md`](docs/部署手册.md) | 三机部署、Docker Compose、NSSM 服务、CI、演练与回滚 |
 | [`docs/运维说明.md`](docs/运维说明.md) | 备份、恢复、重置、EXPLAIN |
 | [`seatkeeper-gateway/README.md`](seatkeeper-gateway/README.md)、[`seatkeeper-guardian/README.md`](seatkeeper-guardian/README.md)、[`seatkeeper-client/README.md`](seatkeeper-client/README.md)、[`seatkeeper-admin/README.md`](seatkeeper-admin/README.md) | 各模块说明（service 无单独 README，接口与规则见契约和成员 3 文档） |
 
 ## 已知限制与待办
 
 1. **三机现场联调未完成**：成员 2/5/6 的验证记录都写明了本机预演或单机跨命名空间验证；现场计划按三机拓扑（A / B / C+D）执行，真实拔网线、现场停/重启演练仍需排期复核。
-2. **Windows 打包 workflow 未合入 main**：`member2-win-x64.yml` 只在 `build/member2-windows-x64-10efced` 分支，触发条件写死分支名、checkout 固定了 `ref`；后续要改为手动触发或 main 条件。
-3. **CI 的 JavaFX UI 测试**：`ReservationDialogsIT` 在 Linux 构建机上可能需要 xvfb，或在 failsafe 中排除 UI IT；普通单测/集成测试不受影响。
+2. **Windows 打包 workflow 已移到 main**：`package-client-windows.yml` 支持 `workflow_dispatch` 与 main 相关路径 push，不再固定分支/旧提交 `ref`；仍依赖 GitHub Actions Windows runner（约 10–15 分钟）与 WiX 3.14.1 下载校验。
+3. **CI 的 JavaFX UI 测试**：`ReservationDialogsIT` 在 integration profile 的 failsafe 中已排除（Linux 无 DISPLAY 时不再阻塞）；本机有桌面时可用 `mvn -pl seatkeeper-client -Dtest=ReservationDialogsIT test` 单独运行。
 4. **slot 只演示了固定日期**：演示数据有 7 个 2 小时时段，换日期需要生成/插入对应 `slot` 行（目前没有自动生成未来日期的脚本）。
 5. **包名不统一**：`service/gateway/guardian` 为 `cn.edu.stu.seatkeeper`，`admin/client` 为 `com.seatkeeper`；不影响运行，后续统一时可批量调整。
 6. **管理端信用调整必须绑定一条该学生的预约**（`credit_log.reservation_id NOT NULL`），且同一预约同一原因只能调整一次。
